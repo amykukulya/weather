@@ -124,12 +124,16 @@ main{display:grid;gap:10px;min-height:0;
 .charts{display:none;grid-template-rows:auto 1fr 1fr;gap:10px;min-height:0}
 body.show-charts main, body.show-charts .fc{display:none}
 body.show-charts .charts{display:grid}
+.tabrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#rtabs{display:none}
+body.rain-mode #rtabs{display:flex}
 .tabs{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;align-self:start;justify-self:start}
 .tabs button{font-size:16px;padding:8px 18px;border-radius:9px;border:0;background:transparent;color:var(--muted);font-weight:600}
 .tabs button.on{background:var(--panel2);color:var(--text)}
 .ccard{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px 6px;display:flex;flex-direction:column;min-height:0}
 .chead{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
 .cnote{font-size:14px;color:var(--muted)}
+.cnote .k{display:inline-block;width:12px;height:3px;border-radius:2px;margin:0 5px 3px 10px;vertical-align:middle}
 .ccard svg{flex:1;width:100%;min-height:0;display:block}
 .tip{position:fixed;z-index:6;background:#0a1a29;border:1px solid #2d5476;border-radius:10px;padding:8px 12px;
   font-size:14px;line-height:1.4;color:var(--text);pointer-events:none;display:none;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45)}
@@ -198,9 +202,16 @@ body.show-charts .charts{display:grid}
   <div class="fc" id="forecast"></div>
 
   <section class="charts" id="charts">
-    <div class="tabs" id="tabs">
-      <button data-r="day">Day</button><button data-r="week">Week</button>
-      <button data-r="month">Month</button><button data-r="year">Year</button>
+    <div class="tabrow">
+      <div class="tabs" id="tabs">
+        <button data-r="day">Day</button><button data-r="week">Week</button>
+        <button data-r="month">Month</button><button data-r="year">Year</button>
+        <button data-r="rain">🌧 Rain</button>
+      </div>
+      <div class="tabs" id="rtabs">
+        <button data-g="daily">Daily</button><button data-g="weekly">Weekly</button>
+        <button data-g="monthly">Monthly</button><button data-g="yearly">Yearly</button>
+      </div>
     </div>
     <div class="ccard"><div class="chead"><span class="label" id="cTempL">Temperature</span><span class="cnote num" id="cTempN"></span></div><svg id="cTemp"></svg></div>
     <div class="ccard"><div class="chead"><span class="label" id="cRainL">Rain</span><span class="cnote num" id="cRainN"></span></div><svg id="cRain"></svg></div>
@@ -247,6 +258,7 @@ var cfg = load("wx.cfg") || {};
 var demo = !!cfg.demo;
 var state = { cur:null, today:null, fc:null };
 var days = {};
+var rainGran = "monthly";
 var chartsOpen = false, chartRange = "day", idleTimer = null, tipRows = [];
 var backfilling = false, lastDay = ymd(new Date()), fcAt = 0;
 var timers = [];
@@ -349,7 +361,18 @@ function saveDays(){ save(daysKey(), days); }
 function dayEntry(imp){
   return imp ? {r:imp.precipTotal!=null?imp.precipTotal:-1, hi:imp.tempHigh, lo:imp.tempLow} : {r:-1, hi:null, lo:null};
 }
-function histStart(){ var n=new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()-366); }
+function histStart(){   // back to Jan 1 of last year, so this year can be compared with last
+  var n=new Date(), a=new Date(n.getFullYear()-1, 0, 1), b=new Date(n.getFullYear(), n.getMonth(), n.getDate()-366);
+  return a<b ? a : b;
+}
+var BF_DAILY_CAP = 500;   // history calls per day; regular refreshes use ~900, WU allows 1,500
+var bfPaused = false;
+function bfCount(add){
+  var t=ymd(new Date()), o=load("wx.bf")||{};
+  if (o.d!==t) o={d:t, n:0};
+  if (add){ o.n+=add; save("wx.bf", o); }
+  return o.n;
+}
 function todayEntry(){
   var c=state.cur, t=state.today||{}, hi=t.hi, lo=t.lo;
   if (c && c.temp!=null){ if (hi==null||c.temp>hi) hi=c.temp; if (lo==null||c.temp<lo) lo=c.temp; }
@@ -376,25 +399,34 @@ function missingDates(){
 }
 function backfillRain(){
   if (backfilling || demo || !cfg.key) return;
-  backfilling = true;
-  var today = ymd(new Date());
-  api("/v2/pws/dailysummary/7day", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
-    ((j && j.summaries) || []).forEach(function(s){
-      var k=(s.obsTimeLocal||"").slice(0,10);
-      if (k && k<today) days[k] = dayEntry(s.imperial);
-    });
-    saveDays(); renderRain(); if (chartsOpen) renderCharts();
+  var todo = missingDates();
+  if (!todo.length){ bfPaused=false; return; }
+  backfilling = true; bfPaused = false;
+  var today = ymd(new Date()), weekAgo = ymd(new Date(Date.now()-7*864e5));
+  var first = todo[0] >= weekAgo
+    ? api("/v2/pws/dailysummary/7day", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
+        ((j && j.summaries) || []).forEach(function(s){
+          var k=(s.obsTimeLocal||"").slice(0,10);
+          if (k && k<today) days[k] = dayEntry(s.imperial);
+        });
+        bfCount(1); saveDays(); renderRain(); if (chartsOpen) renderCharts();
+      })
+    : Promise.resolve();
+  first.then(function(){
     return missingDates().reduce(function(p,k){
-      return p.then(function(){ return sleep(BACKFILL_GAP); }).then(function(){
-        return api("/v2/pws/history/daily", {stationId:cfg.station, date:k.replace(/-/g,""), numericPrecision:"decimal"});
-      }).then(function(jj){
-        var o = jj && jj.observations && jj.observations[0];
-        days[k] = dayEntry(o && o.imperial);
-        saveDays(); renderRain(); if (chartsOpen) renderCharts();
+      return p.then(function(){
+        if (bfCount()>=BF_DAILY_CAP){ bfPaused=true; return; }   // pick up again tomorrow
+        return sleep(BACKFILL_GAP).then(function(){
+          return api("/v2/pws/history/daily", {stationId:cfg.station, date:k.replace(/-/g,""), numericPrecision:"decimal"});
+        }).then(function(jj){
+          var o = jj && jj.observations && jj.observations[0];
+          days[k] = dayEntry(o && o.imperial); bfCount(1);
+          saveDays(); renderRain(); if (chartsOpen) renderCharts();
+        });
       });
     }, Promise.resolve());
   }).catch(function(e){ console.warn("history backfill:", e); })
-    .then(function(){ backfilling=false; renderRain(); });
+    .then(function(){ backfilling=false; renderRain(); if (chartsOpen) renderCharts(); });
 }
 
 /* ---------- Sample data for preview ---------- */
@@ -666,9 +698,130 @@ function rainChart(svg, b, isDay){
   svg.innerHTML=out;
 }
 
+
+/* ---------- Rain view: totals per day / week / month / year + year-to-date ---------- */
+function rainOf(k, today){ var e = k===today ? todayEntry() : days[k]; return (e && e.r>=0) ? e.r : null; }
+function sumDays(from, to, today){      // inclusive date range, capped at today
+  var r=0, n=0;
+  for (var d=new Date(from); d<=to && ymd(d)<=today; d.setDate(d.getDate()+1)){
+    var v=rainOf(ymd(d), today); if (v!=null){ r+=v; n++; }
+  }
+  return {r:n?+r.toFixed(2):null, n:n};
+}
+function rainBuckets(g){
+  var now=new Date(), today=ymd(now), Y=now.getFullYear(), out=[], i, d, s;
+  if (g==="daily"){
+    for (i=59;i>=0;i--){
+      d=new Date(Y, now.getMonth(), now.getDate()-i);
+      out.push({ r:rainOf(ymd(d), today), x:MON[d.getMonth()]+" "+d.getDate(), showX:i%10===0,
+        tip:(i===0?"Today, ":WK[d.getDay()]+", ")+MON[d.getMonth()]+" "+d.getDate() });
+    }
+  } else if (g==="weekly"){
+    var ws=new Date(Y, now.getMonth(), now.getDate()-now.getDay());
+    for (i=25;i>=0;i--){
+      var a=new Date(ws.getFullYear(), ws.getMonth(), ws.getDate()-7*i), b=new Date(a.getFullYear(), a.getMonth(), a.getDate()+6);
+      s=sumDays(a, b, today);
+      out.push({ r:s.r, n:s.n, x:MON[a.getMonth()]+" "+a.getDate(), showX:i%4===0,
+        tip:"Week of "+MON[a.getMonth()]+" "+a.getDate()+(i===0?" (so far)":"") });
+    }
+  } else if (g==="monthly"){
+    for (i=23;i>=0;i--){
+      var m0=new Date(Y, now.getMonth()-i, 1);
+      s=sumDays(m0, new Date(m0.getFullYear(), m0.getMonth()+1, 0), today);
+      out.push({ r:s.r, n:s.n, x:m0.getMonth()===0 ? "Jan ’"+String(m0.getFullYear()).slice(2) : MON[m0.getMonth()],
+        showX:m0.getMonth()%2===0, tip:MON[m0.getMonth()]+" "+m0.getFullYear()+(i===0?" (so far)":"") });
+    }
+  } else {
+    var y0=Y; Object.keys(days).forEach(function(k){ var e=days[k]; if (e && e.r>=0){ var yy=+k.slice(0,4); if (yy<y0) y0=yy; } });
+    for (var y=y0; y<=Y; y++){
+      s=sumDays(new Date(y,0,1), new Date(y,11,31), today);
+      var full = y===Y ? Math.round((now-new Date(Y,0,1))/864e5)+1 : (new Date(y,1,29).getMonth()===1?366:365);
+      out.push({ r:s.r, n:s.n, x:String(y), showX:true,
+        tip:y+(y===Y?" to date":"")+" · "+s.n+(s.n<full?" of "+full:"")+" days on record" });
+    }
+  }
+  return out;
+}
+function ytdSeries(y, today){
+  var pts=[], cum=0, n=0, d=new Date(y,0,1);
+  while (d.getFullYear()===y && ymd(d)<=today){
+    var v=rainOf(ymd(d), today); if (v!=null){ cum+=v; n++; }
+    pts.push({ doy:Math.round((d-new Date(y,0,1))/864e5), v:+cum.toFixed(2), date:new Date(d) });
+    d.setDate(d.getDate()+1);
+  }
+  return { y:y, pts:pts, n:n };
+}
+function ytdChart(svg){
+  var F=frame(svg); F.r=78;
+  var now=new Date(), today=ymd(now), Y=now.getFullYear();
+  var cur=ytdSeries(Y, today), prev=ytdSeries(Y-1, today), hasPrev=prev.n>0;
+  var mx=Math.max(0.5, cur.pts.length?cur.pts[cur.pts.length-1].v:0, hasPrev&&prev.pts.length?prev.pts[prev.pts.length-1].v:0);
+  var A=axes(F, niceTicks(0, mx, 4, [1,2,5,10]), function(v){ return String(+v.toFixed(2)); });
+  var pw=F.w-F.l-F.r, X=function(doy){ return F.l+pw*doy/365; }, out=A.svg, PREV="#8a9bb0";
+  for (var m=0;m<12;m++){
+    var dm=Math.round((new Date(Y,m,1)-new Date(Y,0,1))/864e5);
+    out+='<text x="'+(X(dm)+pw/24).toFixed(1)+'" y="'+(F.h-6)+'" fill="'+C.axis+'" font-size="12" text-anchor="middle">'+MON[m]+'</text>';
+  }
+  function line(S, color){
+    if (S.pts.length<2) return "";
+    var pts=S.pts.map(function(p){ return X(p.doy).toFixed(1)+","+A.y(p.v).toFixed(1); });
+    var last=S.pts[S.pts.length-1];
+    return '<polyline points="'+pts.join(" ")+'" fill="none" stroke="'+color+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>'+
+      '<circle cx="'+X(last.doy).toFixed(1)+'" cy="'+A.y(last.v).toFixed(1)+'" r="4.5" fill="'+color+'" stroke="'+C.surface+'" stroke-width="2"/>';
+  }
+  if (hasPrev) out+=line(prev, PREV);
+  out+=line(cur, C.rain);
+  // end labels, nudged apart if they would collide
+  var ends=[];
+  if (cur.pts.length) ends.push({ p:cur.pts[cur.pts.length-1], t:cur.pts[cur.pts.length-1].v.toFixed(2)+" in" });
+  if (hasPrev && prev.pts.length) ends.push({ p:prev.pts[prev.pts.length-1], t:prev.pts[prev.pts.length-1].v.toFixed(2)+" in" });
+  ends.forEach(function(e){ e.x=X(e.p.doy)+9; e.y=A.y(e.p.v)+4; });
+  if (ends.length===2 && Math.abs(ends[0].y-ends[1].y)<16 && Math.abs(ends[0].x-ends[1].x)<60){
+    var up=ends[0].y<=ends[1].y?0:1; ends[up].y-=8; ends[1-up].y+=8;
+  }
+  ends.forEach(function(e){ out+=label(Math.min(e.x, F.w-60), e.y, e.t, "start"); });
+  // tap targets: one per day of the year
+  var tips=[], slotW=pw/366;
+  for (var k=0;k<366;k++){
+    var c=cur.pts[k], pp=prev.pts[k], dd=new Date(Y,0,1+k);
+    if (dd.getFullYear()!==Y) break;
+    out+='<rect data-i="'+k+'" x="'+(F.l+slotW*k).toFixed(1)+'" y="0" width="'+(slotW+0.5).toFixed(1)+'" height="'+F.h+'" fill="transparent"/>';
+    tips.push('<b>'+MON[dd.getMonth()]+" "+dd.getDate()+'</b>'+
+      (c?'<br><span class="k" style="background:'+C.rain+'"></span>'+Y+": "+c.v.toFixed(2)+" in so far":"")+
+      (hasPrev&&pp?'<br><span class="k" style="background:'+PREV+'"></span>'+(Y-1)+": "+pp.v.toFixed(2)+" in by this date":""));
+  }
+  svg.innerHTML=out; svg._tips=tips;
+  var note='<span class="k" style="background:'+C.rain+'"></span>'+Y;
+  if (hasPrev) note+='<span class="k" style="background:'+PREV+'"></span>'+(Y-1)+(prev.n<300?" (partial)":"");
+  if (cur.pts.length && hasPrev){
+    var a=cur.pts[cur.pts.length-1].v, bb=(prev.pts[cur.pts.length-1]||prev.pts[prev.pts.length-1]).v, dlt=a-bb;
+    note='<span class="num">'+(dlt>=0?"+":"−")+Math.abs(dlt).toFixed(2)+" in vs last year · </span>"+note;
+  }
+  return note;
+}
+function renderRainView(){
+  [].forEach.call($("rtabs").children, function(btn){ btn.className = btn.getAttribute("data-g")===rainGran ? "on" : ""; });
+  var b=rainBuckets(rainGran);
+  rainChart($("cTemp"), b, false);
+  var names={daily:"per day · last 60 days", weekly:"per week · last 26 weeks", monthly:"per month · last 24 months", yearly:"per year"};
+  $("cTempL").textContent="Rain "+names[rainGran]+" (in)";
+  var tot=sumR(b), withData=b.filter(function(o){ return o.r!=null; }).length;
+  var note = rainGran==="yearly" ? "" : "Total "+tot.toFixed(2)+" in";
+  if (rainGran!=="yearly" && rainGran!=="daily" && withData) note+=" · avg "+(tot/withData).toFixed(2)+" in per "+(rainGran==="weekly"?"week":"month");
+  if (backfilling || bfPaused) note+=(note?" · ":"")+(bfPaused?"more history loads tomorrow":"loading history…");
+  $("cTempN").textContent=note;
+  $("cRainL").textContent="Rain so far this year";
+  $("cRainN").innerHTML=ytdChart($("cRain"));
+  $("cTemp")._tips = b.map(function(o){
+    return '<b>'+o.tip+'</b><br><span class="k" style="background:'+C.rain+'"></span>'+(o.r!=null?o.r.toFixed(2)+" in":"no data");
+  });
+}
+
 function sumR(b){ return b.reduce(function(s,o){ return s+(o.r||0); },0); }
 function renderCharts(){
   [].forEach.call($("tabs").children, function(btn){ btn.className = btn.getAttribute("data-r")===chartRange ? "on" : ""; });
+  document.body.className = chartRange==="rain" ? "show-charts rain-mode" : "show-charts";
+  if (chartRange==="rain"){ renderRainView(); return; }
   var R=chartRange, b, tempNote="", rainNote="";
   if (R==="day"){
     var D=bucketsDay(); b=D.b; tempChart($("cTemp"), b, true, D.rows); rainChart($("cRain"), b, true);
@@ -684,7 +837,7 @@ function renderCharts(){
     $("cRainL").textContent = R==="year" ? "Rain per month (in)" : "Rain per day (in)";
     rainNote = (R==="week"?"7-day":R==="month"?"30-day":"12-month")+" total "+sumR(b).toFixed(2)+" in"+(backfilling?" · loading history…":"");
   }
-  $("cTempN").textContent=tempNote; $("cRainN").textContent=rainNote;
+  $("cTempN").textContent=tempNote; $("cRainN").innerHTML=""; $("cRainN").textContent=rainNote;
   tipRows = b.map(function(o){
     var t='<b>'+o.tip+'</b>';
     if (R==="day") t+='<br><span class="k" style="background:'+C.warm+'"></span>'+(o.temp!=null?f(o.temp,1)+"°F avg":"no data");
@@ -692,11 +845,12 @@ function renderCharts(){
     t+='<br><span class="k" style="background:'+C.rain+'"></span>'+(o.r!=null?"Rain "+o.r.toFixed(2)+" in"+(R==="year"&&o.n?" ("+o.n+" days)":""):"no rain data");
     return t;
   });
+  $("cTemp")._tips = $("cRain")._tips = tipRows;
 }
 function showTip(e){
-  var el=e.target, i=el && el.getAttribute && el.getAttribute("data-i"), tip=$("tip");
-  if (i==null || !tipRows[i]){ hideTip(); return; }
-  tip.innerHTML=tipRows[i]; tip.style.display="block";
+  var el=e.target, i=el && el.getAttribute && el.getAttribute("data-i"), tip=$("tip"), rows=e.currentTarget._tips||[];
+  if (i==null || !rows[i]){ hideTip(); return; }
+  tip.innerHTML=rows[i]; tip.style.display="block";
   var w=tip.offsetWidth, h=tip.offsetHeight, x=e.clientX+14, y=e.clientY-h-12;
   if (x+w>window.innerWidth-8) x=e.clientX-w-14;
   if (y<8) y=e.clientY+18;
@@ -709,7 +863,10 @@ function closeCharts(){ chartsOpen=false; document.body.className=""; $("chartsB
 function bumpIdle(){ clearTimeout(idleTimer); idleTimer=setTimeout(closeCharts, 3*60*1000); }   // wall display: drift back to the dashboard
 $("chartsBtn").onclick=function(){ chartsOpen ? closeCharts() : openCharts(); };
 document.querySelector(".temp").onclick=function(){ chartRange="day"; openCharts(); };
-document.querySelector(".rain").onclick=function(){ chartRange="month"; openCharts(); };
+document.querySelector(".rain").onclick=function(){ chartRange="rain"; openCharts(); };
+[].forEach.call($("rtabs").children, function(btn){
+  btn.onclick=function(){ rainGran=btn.getAttribute("data-g"); hideTip(); renderCharts(); bumpIdle(); };
+});
 [].forEach.call($("tabs").children, function(btn){
   btn.onclick=function(){ chartRange=btn.getAttribute("data-r"); hideTip(); renderCharts(); bumpIdle(); };
 });
@@ -743,6 +900,7 @@ function start(){
   refreshCurrent().then(function(){ refreshToday(); backfillRain(); });
   timers.push(setInterval(refreshCurrent, CUR_MS));
   timers.push(setInterval(refreshToday, DAY_MS));
+  timers.push(setInterval(backfillRain, 60*60*1000));   // retry/resume history hourly
 }
 
 /* ---------- Settings ---------- */
