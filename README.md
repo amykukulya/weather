@@ -1,1 +1,23 @@
-# weather
+# Weather
+
+A full-screen dashboard for the AcuRite 5-in-1 station **KMAEASTF114**, made for an iPad mini 4 (iOS 15).
+It reads the station's data from Weather Underground. There's nothing to install.
+
+**Live page:** https://amykukulya.github.io/weather/
+
+## Setup on the iPad
+1. Open the page in Safari → Share → **Add to Home Screen**.
+2. Open it from the home-screen icon, tap ⚙︎, and paste your Weather Underground API key
+   (from wunderground.com/member/api-keys). The station ID is already filled in.
+3. Settings → Display & Brightness → Auto-Lock → **Never**, and keep the iPad plugged in.
+
+The API key is saved only on the iPad (in the page's local storage), never in this repo.
+
+## What it shows
+- Temperature, feels-like, today's high and low, and a 24-hour chart
+- Wind speed, direction and gusts
+- Rain: today, rate, month to date, year to date (history loads once, then is cached on the iPad)
+- Humidity, dew point, pressure and its 3-hour trend
+- 5-day forecast
+
+Refresh rates stay under Weather Underground's free limit of 1,500 calls a day.

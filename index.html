@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Weather">
+<meta name="theme-color" content="#07131f">
+<title>Backyard Weather</title>
+<style>
+:root{
+  --bg:#07131f; --panel:#0e2133; --panel2:#132a40; --line:#1f3a55;
+  --text:#eaf2f8; --muted:#8ea8be; --accent:#4fc3f7;
+  --warm:#ffb74d; --cool:#81d4fa; --rain:#4dd0e1; --wind:#a5d6a7; --bad:#ef9a9a;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+  -webkit-text-size-adjust:100%;-webkit-user-select:none;user-select:none;overflow:hidden}
+body{padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right))
+  max(10px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.num{font-variant-numeric:tabular-nums}
+.app{display:grid;grid-template-rows:auto 1fr auto;gap:10px;height:100%}
+
+/* header */
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px}
+.hl{display:flex;flex-direction:column}
+.title{font-size:20px;font-weight:700;letter-spacing:.2px}
+.sub{font-size:13px;color:var(--muted)}
+.hr{display:flex;align-items:center;gap:14px}
+.clock{font-size:30px;font-weight:600}
+.date{font-size:13px;color:var(--muted);text-align:right}
+.btn-gear{background:var(--panel);border:1px solid var(--line);color:var(--muted);
+  width:40px;height:40px;border-radius:10px;font-size:20px;line-height:1}
+.status{font-size:12px;padding:3px 8px;border-radius:999px;background:var(--panel2);color:var(--muted);white-space:nowrap}
+.status.bad{background:#3a1d22;color:var(--bad)}
+.status.demo{background:#2e2a12;color:#ffe082}
+
+/* main grid */
+main{display:grid;gap:10px;min-height:0;
+  grid-template-columns:1fr 1fr 1fr;grid-template-rows:1.15fr 1fr;
+  grid-template-areas:"temp temp wind" "rain rain misc"}
+@media (orientation:portrait){
+  main{grid-template-columns:1fr 1fr;grid-template-rows:auto auto auto;
+    grid-template-areas:"temp temp" "wind misc" "rain rain"}
+}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;
+  padding:14px 16px;min-height:0;min-width:0;position:relative;display:flex;flex-direction:column}
+.label{font-size:13px;letter-spacing:1.2px;text-transform:uppercase;color:var(--muted);font-weight:600}
+
+/* temperature */
+.temp{grid-area:temp}
+.temp-body{flex:1;display:flex;gap:16px;align-items:stretch;min-height:0}
+.temp-left{display:flex;flex-direction:column;justify-content:center}
+.big{font-size:min(12vw,17vh);font-weight:200;line-height:1;letter-spacing:-2px}
+.big sup{font-size:.35em;vertical-align:top;position:relative;top:.25em;font-weight:300}
+.feels{font-size:18px;color:var(--muted);margin-top:4px}
+.hilo{display:flex;gap:16px;font-size:20px;margin-top:8px}
+.hi{color:var(--warm)} .lo{color:var(--cool)}
+.spark{flex:1;display:flex;flex-direction:column;min-width:0}
+.spark svg{flex:1;width:100%;min-height:70px}
+.spark-cap{font-size:12px;color:var(--muted);display:flex;justify-content:space-between}
+
+/* wind */
+.wind{grid-area:wind;align-items:center}
+.wind .label{align-self:flex-start}
+.compass{flex:1;width:100%;min-height:0;display:flex;align-items:center;justify-content:center}
+.compass svg{height:100%;max-height:100%;width:auto;max-width:100%}
+.wind-foot{display:flex;gap:16px;font-size:16px;color:var(--muted)}
+.wind-foot b{color:var(--text);font-weight:600}
+
+/* rain */
+.rain{grid-area:rain}
+.rain-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:8px;min-height:0}
+.rbox{background:var(--panel2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;justify-content:center;min-width:0}
+.rbox .rv{font-size:min(4.3vw,6.5vh);white-space:nowrap;font-weight:300;color:var(--rain);line-height:1.05}
+.rbox .rv small{font-size:.45em;color:var(--muted);margin-left:2px}
+.rbox .rl{font-size:13px;color:var(--muted);margin-top:4px}
+.rain-note{font-size:12px;color:var(--muted);margin-top:6px;min-height:15px}
+
+/* misc */
+.misc{grid-area:misc;justify-content:space-around;gap:6px}
+.mrow{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding:6px 0}
+.mrow:last-child{border-bottom:0}
+.mrow .ml{font-size:14px;color:var(--muted)}
+.mrow .mv{font-size:min(3.6vw,5vh);font-weight:400}
+.mrow .mv small{font-size:.5em;color:var(--muted);margin-left:3px}
+.trend{font-size:13px;color:var(--muted);display:block;text-align:right}
+
+/* forecast */
+.fc{display:grid;grid-template-columns:repeat(5,1fr);gap:10px}
+.fday{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:8px 10px;
+  display:flex;align-items:center;gap:10px;min-width:0}
+.fday .ic{font-size:30px;line-height:1}
+.fday .fd{font-size:15px;font-weight:600}
+.fday .ft{font-size:15px}
+.fday .fp{font-size:12px;color:var(--rain)}
+.fday .fx{display:flex;flex-direction:column;min-width:0}
+.fday .fph{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* error banner */
+.banner{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:90%;
+  background:#3a1d22;color:#ffd6d6;border:1px solid #6b2c35;border-radius:12px;padding:10px 14px;font-size:14px;display:none;z-index:5}
+
+/* settings */
+.modal{position:fixed;inset:0;background:rgba(2,8,14,.85);display:none;align-items:center;justify-content:center;z-index:10;-webkit-user-select:text;user-select:text}
+.modal.open{display:flex}
+.sheet{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:22px;width:min(560px,92vw);max-height:92vh;overflow:auto}
+.sheet h2{margin:0 0 6px;font-size:22px}
+.sheet p,.sheet li{color:var(--muted);font-size:14px;line-height:1.45}
+.sheet ol{padding-left:20px;margin:6px 0 12px}
+.sheet label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px;text-transform:uppercase;letter-spacing:1px}
+.sheet input{width:100%;font-size:18px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--text)}
+.row{display:flex;gap:10px;margin-top:18px;flex-wrap:wrap}
+.b{font-size:16px;padding:11px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+.b.primary{background:var(--accent);color:#03202e;border-color:var(--accent);font-weight:700}
+.b.ghost{background:transparent;color:var(--muted)}
+.small{font-size:12px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="hl">
+      <div class="title" id="stationName">Backyard Weather</div>
+      <div class="sub"><span id="updated">Waiting for data…</span></div>
+    </div>
+    <div class="hr">
+      <span class="status" id="status">—</span>
+      <div>
+        <div class="clock num" id="clock">--:--</div>
+        <div class="date" id="date"></div>
+      </div>
+      <button class="btn-gear" id="gear" aria-label="Settings">⚙︎</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="card temp">
+      <div class="label">Temperature</div>
+      <div class="temp-body">
+        <div class="temp-left">
+          <div class="big num" id="temp">--<sup>°F</sup></div>
+          <div class="feels" id="feels">Feels like --°</div>
+          <div class="hilo num"><span class="hi" id="hi">↑ --°</span><span class="lo" id="lo">↓ --°</span></div>
+        </div>
+        <div class="spark">
+          <svg id="spark" viewBox="0 0 300 100" preserveAspectRatio="none"></svg>
+          <div class="spark-cap"><span>Last 24 hours</span><span id="sparkRange"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card wind">
+      <div class="label">Wind</div>
+      <div class="compass"><svg id="compass" viewBox="-100 -100 200 200"></svg></div>
+      <div class="wind-foot num"><span>Gust <b id="gust">--</b></span><span>Today max <b id="maxgust">--</b></span></div>
+    </section>
+
+    <section class="card rain">
+      <div class="label">Rain</div>
+      <div class="rain-grid num">
+        <div class="rbox"><div class="rv" id="rToday">--</div><div class="rl">Today</div></div>
+        <div class="rbox"><div class="rv" id="rRate">--</div><div class="rl">Rate (in/hr)</div></div>
+        <div class="rbox"><div class="rv" id="rMonth">--</div><div class="rl" id="rMonthL">This month</div></div>
+        <div class="rbox"><div class="rv" id="rYear">--</div><div class="rl" id="rYearL">This year</div></div>
+      </div>
+      <div class="rain-note" id="rainNote"></div>
+    </section>
+
+    <section class="card misc num">
+      <div class="mrow"><span class="ml">Humidity</span><span class="mv" id="hum">--</span></div>
+      <div class="mrow"><span class="ml">Dew point</span><span class="mv" id="dew">--</span></div>
+      <div class="mrow"><span class="ml">Pressure</span><span><span class="mv" id="press">--</span><span class="trend" id="ptrend"></span></span></div>
+    </section>
+  </main>
+
+  <div class="fc" id="forecast"></div>
+</div>
+
+<div class="banner" id="banner"></div>
+
+<div class="modal" id="modal">
+  <div class="sheet">
+    <h2>Settings</h2>
+    <p>This dashboard reads your station from Weather Underground. You need two things from your account at wunderground.com:</p>
+    <ol>
+      <li><b>Station ID</b>: under My Profile → My Devices (looks like KMAFALMO123).</li>
+      <li><b>API key</b>: at wunderground.com/member/api-keys (free for station owners).</li>
+    </ol>
+    <label for="inStation">Station ID</label>
+    <input id="inStation" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="KMAFALMO123">
+    <label for="inKey">API key</label>
+    <input id="inKey" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="32-character key">
+    <p class="small">Saved only on this iPad, never in the page's code. If you added this page to the Home Screen, enter them from the Home Screen icon (it keeps separate storage from Safari).</p>
+    <div class="row">
+      <button class="b primary" id="save">Save &amp; start</button>
+      <button class="b" id="demoBtn">Preview with sample data</button>
+      <button class="b ghost" id="closeBtn">Close</button>
+    </div>
+    <div class="row">
+      <button class="b ghost" id="resetRain">Rebuild rain history</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function(){
+"use strict";
+var API = "https://api.weather.com";
+var CUR_MS = 2 * 60 * 1000;      // current conditions every 2 min (stays under WU's 1,500 calls/day)
+var DAY_MS = 10 * 60 * 1000;     // 24h history every 10 min
+var FC_MS  = 60 * 60 * 1000;     // forecast hourly
+var BACKFILL_GAP = 2500;         // ms between history calls (WU limit is 30/min)
+
+var cfg = load("wx.cfg") || {};
+var demo = !!cfg.demo;
+var state = { cur:null, today:null, fc:null };
+var rainCache = {};
+var backfilling = false, lastDay = ymd(new Date()), fcAt = 0;
+var timers = [];
+
+function $(id){ return document.getElementById(id); }
+function load(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch(e){ return null; } }
+function save(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+function sleep(ms){ return new Promise(function(r){ setTimeout(r, ms); }); }
+function pad(n){ return (n<10?"0":"")+n; }
+function ymd(d){ return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()); }
+function f(v,d){ return (v==null||isNaN(v)) ? "--" : Number(v).toFixed(d||0); }
+function rainKey(){ return "wx.rain."+(demo?"DEMO":cfg.station); }
+var DIRS=["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
+function dirName(d){ return d==null ? "--" : DIRS[Math.round(((d%360)+360)%360/22.5)%16]; }
+
+/* ---------- Weather Underground API ---------- */
+function api(path, params){
+  var q = new URLSearchParams(Object.assign({format:"json", units:"e", apiKey:cfg.key}, params));
+  return fetch(API+path+"?"+q.toString(), {cache:"no-store"}).then(function(r){
+    if (r.status===204) return null;                      // no data for that request
+    if (r.status===401 || r.status===403) throw new Error("Weather Underground rejected the API key. Check it in Settings.");
+    if (!r.ok) throw new Error("Weather service error "+r.status+".");
+    return r.text().then(function(t){ return t ? JSON.parse(t) : null; });
+  }, function(){
+    throw new Error("Can't reach Weather Underground. Check the iPad's Wi-Fi.");
+  });
+}
+
+function fetchCurrent(){
+  return api("/v2/pws/observations/current", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
+    var o = j && j.observations && j.observations[0];
+    if (!o) throw new Error("Station "+cfg.station+" hasn't reported in the last hour.");
+    var i = o.imperial || {};
+    return { time:new Date(o.epoch*1000), name:o.neighborhood || o.stationID, lat:o.lat, lon:o.lon,
+      temp:i.temp, feels:feelsLike(i), dew:i.dewpt, hum:o.humidity, wind:i.windSpeed, gust:i.windGust,
+      dir:o.winddir, press:i.pressure, rate:i.precipRate, rainToday:i.precipTotal };
+  });
+}
+function feelsLike(i){
+  if (i.temp==null) return null;
+  if (i.temp<=50 && i.windChill!=null) return i.windChill;
+  if (i.temp>=80 && i.heatIndex!=null) return i.heatIndex;
+  return i.temp;
+}
+
+function fetchToday(){
+  return api("/v2/pws/observations/all/1day", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
+    var obs = (j && j.observations) || [];
+    return summarize(obs.map(function(o){ var i=o.imperial||{}; return {
+      t:o.epoch*1000, date:(o.obsTimeLocal||"").slice(0,10), temp:i.tempAvg, hi:i.tempHigh, lo:i.tempLow,
+      gust:i.windgustHigh, press:(i.pressureMax!=null&&i.pressureMin!=null)?(i.pressureMax+i.pressureMin)/2:i.pressureMax };}));
+  });
+}
+function summarize(rows){
+  var td = ymd(new Date()), hi=null, lo=null, gust=null;
+  rows.forEach(function(r){
+    if (r.date!==td) return;
+    if (r.hi!=null && (hi==null||r.hi>hi)) hi=r.hi;
+    if (r.lo!=null && (lo==null||r.lo<lo)) lo=r.lo;
+    if (r.gust!=null && (gust==null||r.gust>gust)) gust=r.gust;
+  });
+  var trend=null, p=rows.filter(function(r){ return r.press!=null; });
+  if (p.length>2){
+    var last=p[p.length-1], target=last.t-3*3600e3, best=null;
+    p.forEach(function(r){ if (r.t<=target && (!best||r.t>best.t)) best=r; });
+    if (best) trend=last.press-best.press;
+  }
+  return { hi:hi, lo:lo, gust:gust, trend:trend,
+    series: rows.filter(function(r){ return r.temp!=null; }).map(function(r){ return {t:r.t, v:r.temp}; }) };
+}
+
+function fetchForecast(lat, lon){
+  return api("/v3/wx/forecast/daily/5day", {geocode:lat+","+lon, language:"en-US"}).then(function(j){
+    if (!j || !j.dayOfWeek) return null;
+    var dp = (j.daypart && j.daypart[0]) || {};
+    return j.dayOfWeek.slice(0,5).map(function(d,k){
+      var di = (dp.iconCode && dp.iconCode[2*k]!=null) ? 2*k : 2*k+1;
+      return { day:k===0?"Today":d.slice(0,3),
+        hi:(j.calendarDayTemperatureMax||j.temperatureMax)[k], lo:(j.calendarDayTemperatureMin||j.temperatureMin)[k],
+        icon:dp.iconCode?dp.iconCode[di]:null, pop:dp.precipChance?dp.precipChance[di]:null,
+        phrase:dp.wxPhraseShort?dp.wxPhraseShort[di]:"" };
+    });
+  });
+}
+function icon(c){
+  if (c==null) return "·";
+  if (c<=2) return "🌪"; if ([3,4,37,38,47].indexOf(c)>=0) return "⛈";
+  if ([5,6,7,8,10,17,18,35].indexOf(c)>=0) return "🌨"; if ([9,11,12,39,40,45].indexOf(c)>=0) return "🌧";
+  if ([13,14,15,16,41,42,43,46].indexOf(c)>=0) return "❄️"; if (c>=19&&c<=22) return "🌫";
+  if (c===23||c===24) return "💨"; if (c===25) return "🥶"; if (c===26) return "☁️";
+  if (c===27||c===28) return "🌥"; if (c===29||c===30) return "⛅"; if (c===31||c===33) return "🌙";
+  if (c===32||c===36) return "☀️"; if (c===34) return "🌤"; return "·";
+}
+
+/* ---------- Rain history (month / year) ---------- */
+function loadRain(){ rainCache = load(rainKey()) || {}; }
+function saveRain(){ save(rainKey(), rainCache); }
+function rainTotals(){
+  var now=new Date(), m=now.getMonth(), today=ymd(now), tr=(state.cur&&state.cur.rainToday)||0;
+  var month=tr, year=tr, missing=0, offline=0, first=null;
+  for (var d=new Date(now.getFullYear(),0,1); ymd(d)<today; d.setDate(d.getDate()+1)){
+    var k=ymd(d), v=rainCache[k];
+    if (v==null){ missing++; continue; }
+    if (v<0){ offline++; continue; }
+    if (!first) first=k;
+    year+=v; if (d.getMonth()===m) month+=v;
+  }
+  return {month:month, year:year, missing:missing, offline:offline, first:first};
+}
+function missingDates(){
+  var now=new Date(), today=ymd(now), out=[];
+  for (var d=new Date(now.getFullYear(),0,1); ymd(d)<today; d.setDate(d.getDate()+1)){
+    var k=ymd(d); if (rainCache[k]==null) out.push(k);
+  }
+  return out.reverse(); // newest first, so this month fills in first
+}
+function backfillRain(){
+  if (backfilling || demo || !cfg.key) return;
+  backfilling = true;
+  var today = ymd(new Date());
+  api("/v2/pws/dailysummary/7day", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
+    ((j && j.summaries) || []).forEach(function(s){
+      var k=(s.obsTimeLocal||"").slice(0,10);
+      if (k && k<today) rainCache[k] = (s.imperial && s.imperial.precipTotal!=null) ? s.imperial.precipTotal : -1;
+    });
+    saveRain(); renderRain();
+    var todo = missingDates();
+    return todo.reduce(function(p,k){
+      return p.then(function(){ return sleep(BACKFILL_GAP); }).then(function(){
+        return api("/v2/pws/history/daily", {stationId:cfg.station, date:k.replace(/-/g,""), numericPrecision:"decimal"});
+      }).then(function(jj){
+        var o = jj && jj.observations && jj.observations[0];
+        rainCache[k] = (o && o.imperial && o.imperial.precipTotal!=null) ? o.imperial.precipTotal : -1;
+        saveRain(); renderRain();
+      });
+    }, Promise.resolve());
+  }).catch(function(e){ console.warn("rain backfill:", e); })
+    .then(function(){ backfilling=false; renderRain(); });
+}
+
+/* ---------- Sample data for preview ---------- */
+function demoData(){
+  var now=Date.now(), series=[];
+  for (var k=288;k>=0;k--){ var t=now-k*300e3, h=new Date(t).getHours()+new Date(t).getMinutes()/60;
+    series.push({t:t, v:36+7*Math.sin((h-9)/24*2*Math.PI)+Math.sin(k/7)*0.6}); }
+  state.cur={ time:new Date(now-90e3), name:"East Falmouth (sample)", temp:series[series.length-1].v, feels:31.4,
+    dew:27.2, hum:68, wind:12.4, gust:21.0, dir:310, press:30.04, rate:0.00, rainToday:0.18 };
+  state.today={ hi:43.1, lo:29.6, gust:27.5, trend:0.05, series:series };
+  state.fc=[["Today",43,30,30,10,"Mostly sunny"],["Mon",46,35,26,20,"Cloudy"],["Tue",49,41,12,80,"Rain"],
+    ["Wed",44,33,28,30,"P cloudy"],["Thu",40,28,32,0,"Sunny"]].map(function(a){
+    return {day:a[0],hi:a[1],lo:a[2],icon:a[3],pop:a[4],phrase:a[5]}; });
+  rainCache={}; var d=new Date(); d.setDate(d.getDate()-1);
+  for (var n=0;n<346;n++){ rainCache[ymd(d)] = (n%4===0)?+(Math.abs(Math.sin(n))*0.6).toFixed(2):0; d.setDate(d.getDate()-1); }
+}
+
+/* ---------- Rendering ---------- */
+function setText(id, html){ $(id).innerHTML = html; }
+function render(){
+  var c=state.cur, t=state.today||{};
+  if (c){
+    setText("stationName", c.name || "Backyard Weather");
+    setText("temp", f(c.temp,1)+"<sup>°F</sup>");
+    setText("feels", "Feels like "+f(c.feels,0)+"°");
+    var hi = t.hi, lo = t.lo;
+    if (c.temp!=null){ if (hi==null||c.temp>hi) hi=c.temp; if (lo==null||c.temp<lo) lo=c.temp; }
+    setText("hi", "↑ "+f(hi,0)+"°"); setText("lo", "↓ "+f(lo,0)+"°");
+    setText("hum", f(c.hum,0)+"<small>%</small>");
+    setText("dew", f(c.dew,0)+"<small>°F</small>");
+    setText("press", f(c.press,2)+"<small>inHg</small>");
+    var tr=t.trend;
+    setText("ptrend", tr==null ? "" : (Math.abs(tr)<0.02 ? "→ steady" : (tr>0?"↑ rising ":"↓ falling ")+Math.abs(tr).toFixed(2)+" / 3h"));
+    setText("gust", f(c.gust,0)+" mph");
+    var mg = t.gust; if (c.gust!=null && (mg==null||c.gust>mg)) mg=c.gust;
+    setText("maxgust", f(mg,0)+" mph");
+    drawCompass(c.dir, c.wind);
+    setText("rToday", f(c.rainToday,2)+"<small>in</small>");
+    setText("rRate", f(c.rate,2));
+    var age = Math.round((Date.now()-c.time.getTime())/60000);
+    setText("updated", "Station report "+c.time.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})+(age>=1?" · "+age+" min ago":""));
+    var st=$("status");
+    if (demo){ st.className="status demo"; st.textContent="Sample data"; }
+    else if (age>20){ st.className="status bad"; st.textContent="Station quiet "+age+" min"; }
+    else { st.className="status"; st.textContent="Live"; }
+  }
+  drawSpark(t.series||[]);
+  renderRain(); renderForecast();
+}
+function renderRain(){
+  var r=rainTotals(), now=new Date();
+  var none = !state.cur && !Object.keys(rainCache).length;
+  setText("rMonth", none ? "--" : f(r.month,2)+"<small>in</small>");
+  setText("rYear", none ? "--" : f(r.year,2)+"<small>in</small>");
+  setText("rMonthL", now.toLocaleDateString([], {month:"long"}));
+  setText("rYearL", now.getFullYear()+" to date");
+  var note="";
+  if (r.missing>0) note = backfilling ? "Loading rain history… "+r.missing+" days to go (first run only)" : r.missing+" days of history not loaded yet";
+  else if (r.offline>0 && r.first) note = "Year total counts from "+new Date(r.first+"T12:00").toLocaleDateString([], {month:"short", day:"numeric"})+" (no station data before that or on "+r.offline+" days)";
+  $("rainNote").textContent = note;
+}
+function renderForecast(){
+  var el=$("forecast"); if (!state.fc){ el.innerHTML=""; return; }
+  el.innerHTML = state.fc.map(function(d){
+    return '<div class="fday"><div class="ic">'+icon(d.icon)+'</div><div class="fx"><div class="fd">'+d.day+'</div>'+
+      '<div class="ft num"><span class="hi">'+f(d.hi,0)+'°</span> <span class="lo">'+f(d.lo,0)+'°</span></div>'+
+      '<div class="fp num">'+(d.pop!=null?"💧 "+d.pop+"%":"")+'</div>'+
+      '<div class="fph">'+(d.phrase||"")+'</div></div></div>';
+  }).join("");
+}
+function drawSpark(s){
+  var svg=$("spark");
+  if (s.length<2){ svg.innerHTML=""; $("sparkRange").textContent=""; return; }
+  var t0=s[0].t, t1=s[s.length-1].t, lo=Infinity, hi=-Infinity;
+  s.forEach(function(p){ if(p.v<lo)lo=p.v; if(p.v>hi)hi=p.v; });
+  var pad=(hi-lo)*0.12||1, a=lo-pad, b=hi+pad;
+  var pts=s.map(function(p){ return ((p.t-t0)/(t1-t0||1)*300).toFixed(1)+","+(100-(p.v-a)/(b-a)*100).toFixed(1); });
+  svg.innerHTML =
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffb74d" stop-opacity=".35"/><stop offset="1" stop-color="#ffb74d" stop-opacity="0"/></linearGradient></defs>'+
+    '<path d="M'+pts[0]+" L"+pts.join(" L")+" L300,100 L0,100 Z\" fill=\"url(#g)\"/>"+
+    '<polyline points="'+pts.join(" ")+'" fill="none" stroke="#ffb74d" stroke-width="2" vector-effect="non-scaling-stroke"/>';
+  $("sparkRange").textContent = f(lo,0)+"° – "+f(hi,0)+"°";
+}
+function drawCompass(dir, speed){
+  var s='<circle r="88" fill="none" stroke="#1f3a55" stroke-width="3"/>';
+  for (var a=0;a<360;a+=30){
+    var r1=a%90===0?74:80, x1=Math.sin(a*Math.PI/180), y1=-Math.cos(a*Math.PI/180);
+    s+='<line x1="'+(x1*r1)+'" y1="'+(y1*r1)+'" x2="'+(x1*88)+'" y2="'+(y1*88)+'" stroke="#2d5476" stroke-width="2"/>';
+  }
+  [["N",0],["E",90],["S",180],["W",270]].forEach(function(p){
+    var x=Math.sin(p[1]*Math.PI/180)*62, y=-Math.cos(p[1]*Math.PI/180)*62+6;
+    s+='<text x="'+x+'" y="'+y+'" fill="#8ea8be" font-size="16" font-weight="600" text-anchor="middle">'+p[0]+'</text>';
+  });
+  if (dir!=null){
+    s+='<g transform="rotate('+dir+')"><path d="M0,-96 L11,-74 L-11,-74 Z" fill="#a5d6a7"/>'+
+       '<line x1="0" y1="-74" x2="0" y2="-50" stroke="#a5d6a7" stroke-width="3" stroke-linecap="round"/></g>';
+  }
+  s+='<text y="4" fill="#eaf2f8" font-size="44" font-weight="300" text-anchor="middle">'+f(speed,0)+'</text>';
+  s+='<text y="26" fill="#8ea8be" font-size="14" text-anchor="middle">mph from '+dirName(dir)+'</text>';
+  $("compass").innerHTML=s;
+}
+function tickClock(){
+  var d=new Date();
+  $("clock").textContent=d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+  $("date").textContent=d.toLocaleDateString([], {weekday:"short", month:"short", day:"numeric"});
+}
+function showError(msg){
+  var b=$("banner");
+  if (msg){ b.textContent=msg; b.style.display="block"; } else b.style.display="none";
+}
+
+/* ---------- Refresh loop ---------- */
+function refreshCurrent(){
+  if (demo){ render(); return Promise.resolve(); }
+  return fetchCurrent().then(function(c){
+    state.cur=c; showError(null);
+    if (Date.now()-fcAt>FC_MS && c.lat!=null){ fcAt=Date.now();
+      fetchForecast(c.lat,c.lon).then(function(fc){ state.fc=fc; renderForecast(); }).catch(function(e){ console.warn(e); fcAt=0; }); }
+    var today=ymd(new Date());
+    if (today!==lastDay){ lastDay=today; backfillRain(); refreshToday(); }   // new day: lock in yesterday's rain
+  }).catch(function(e){ showError(e.message); }).then(render);
+}
+function refreshToday(){
+  if (demo) return;
+  fetchToday().then(function(t){ state.today=t; render(); }).catch(function(e){ console.warn(e); });
+}
+function start(){
+  timers.forEach(clearInterval); timers=[];
+  state={cur:null,today:null,fc:null}; fcAt=0;
+  if (demo){ demoData(); render(); return; }
+  if (!cfg.station || !cfg.key){ openSettings(); return; }
+  loadRain();
+  refreshCurrent().then(function(){ refreshToday(); backfillRain(); });
+  timers.push(setInterval(refreshCurrent, CUR_MS));
+  timers.push(setInterval(refreshToday, DAY_MS));
+}
+
+/* ---------- Settings ---------- */
+function openSettings(){
+  $("inStation").value=cfg.station||"KMAEASTF114"; $("inKey").value=cfg.key||"";
+  $("modal").className="modal open";
+}
+function closeSettings(){ $("modal").className="modal"; }
+$("gear").onclick=openSettings;
+$("closeBtn").onclick=closeSettings;
+$("save").onclick=function(){
+  var s=$("inStation").value.trim().toUpperCase(), k=$("inKey").value.trim();
+  if (!s || !k){ alert("Enter both the Station ID and the API key."); return; }
+  cfg={station:s, key:k, demo:false}; demo=false; save("wx.cfg",cfg); closeSettings(); start();
+};
+$("demoBtn").onclick=function(){ cfg.demo=true; demo=true; save("wx.cfg",cfg); closeSettings(); start(); };
+$("resetRain").onclick=function(){
+  if (demo) return;
+  if (confirm("Clear saved rain history and reload it from Weather Underground?")){
+    rainCache={}; saveRain(); closeSettings(); backfillRain(); renderRain();
+  }
+};
+document.addEventListener("visibilitychange", function(){
+  if (!document.hidden && !demo && cfg.key){ refreshCurrent(); refreshToday(); }
+});
+
+tickClock(); setInterval(tickClock, 15000); drawCompass(null, null);
+start();
+})();
+</script>
+</body>
+</html>
