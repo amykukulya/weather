@@ -117,6 +117,24 @@ main{display:grid;gap:10px;min-height:0;
 .b.primary{background:var(--accent);color:#03202e;border-color:var(--accent);font-weight:700}
 .b.ghost{background:transparent;color:var(--muted)}
 .small{font-size:12px;color:var(--muted)}
+
+/* charts view */
+.btn-charts{background:var(--panel);border:1px solid var(--line);color:var(--text);
+  height:40px;border-radius:10px;font-size:15px;padding:0 14px;font-weight:600}
+.charts{display:none;grid-template-rows:auto 1fr 1fr;gap:10px;min-height:0}
+body.show-charts main, body.show-charts .fc{display:none}
+body.show-charts .charts{display:grid}
+.tabs{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;align-self:start;justify-self:start}
+.tabs button{font-size:16px;padding:8px 18px;border-radius:9px;border:0;background:transparent;color:var(--muted);font-weight:600}
+.tabs button.on{background:var(--panel2);color:var(--text)}
+.ccard{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:12px 14px 6px;display:flex;flex-direction:column;min-height:0}
+.chead{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.cnote{font-size:14px;color:var(--muted)}
+.ccard svg{flex:1;width:100%;min-height:0;display:block}
+.tip{position:fixed;z-index:6;background:#0a1a29;border:1px solid #2d5476;border-radius:10px;padding:8px 12px;
+  font-size:14px;line-height:1.4;color:var(--text);pointer-events:none;display:none;white-space:nowrap;box-shadow:0 6px 20px rgba(0,0,0,.45)}
+.tip b{font-weight:600}
+.tip .k{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -132,6 +150,7 @@ main{display:grid;gap:10px;min-height:0;
         <div class="clock num" id="clock">--:--</div>
         <div class="date" id="date"></div>
       </div>
+      <button class="btn-charts" id="chartsBtn">📈 Charts</button>
       <button class="btn-gear" id="gear" aria-label="Settings">⚙︎</button>
     </div>
   </header>
@@ -177,7 +196,17 @@ main{display:grid;gap:10px;min-height:0;
   </main>
 
   <div class="fc" id="forecast"></div>
+
+  <section class="charts" id="charts">
+    <div class="tabs" id="tabs">
+      <button data-r="day">Day</button><button data-r="week">Week</button>
+      <button data-r="month">Month</button><button data-r="year">Year</button>
+    </div>
+    <div class="ccard"><div class="chead"><span class="label" id="cTempL">Temperature</span><span class="cnote num" id="cTempN"></span></div><svg id="cTemp"></svg></div>
+    <div class="ccard"><div class="chead"><span class="label" id="cRainL">Rain</span><span class="cnote num" id="cRainN"></span></div><svg id="cRain"></svg></div>
+  </section>
 </div>
+<div class="tip" id="tip"></div>
 
 <div class="banner" id="banner"></div>
 
@@ -200,7 +229,7 @@ main{display:grid;gap:10px;min-height:0;
       <button class="b ghost" id="closeBtn">Close</button>
     </div>
     <div class="row">
-      <button class="b ghost" id="resetRain">Rebuild rain history</button>
+      <button class="b ghost" id="resetRain">Rebuild history</button>
     </div>
   </div>
 </div>
@@ -217,7 +246,8 @@ var BACKFILL_GAP = 2500;         // ms between history calls (WU limit is 30/min
 var cfg = load("wx.cfg") || {};
 var demo = !!cfg.demo;
 var state = { cur:null, today:null, fc:null };
-var rainCache = {};
+var days = {};
+var chartsOpen = false, chartRange = "day", idleTimer = null, tipRows = [];
 var backfilling = false, lastDay = ymd(new Date()), fcAt = 0;
 var timers = [];
 
@@ -267,7 +297,7 @@ function fetchToday(){
     var obs = (j && j.observations) || [];
     return summarize(obs.map(function(o){ var i=o.imperial||{}; return {
       t:o.epoch*1000, date:(o.obsTimeLocal||"").slice(0,10), temp:i.tempAvg, hi:i.tempHigh, lo:i.tempLow,
-      gust:i.windgustHigh, press:(i.pressureMax!=null&&i.pressureMin!=null)?(i.pressureMax+i.pressureMin)/2:i.pressureMax };}));
+      gust:i.windgustHigh, rain:i.precipTotal, press:(i.pressureMax!=null&&i.pressureMin!=null)?(i.pressureMax+i.pressureMin)/2:i.pressureMax };}));
   });
 }
 function summarize(rows){
@@ -284,7 +314,7 @@ function summarize(rows){
     p.forEach(function(r){ if (r.t<=target && (!best||r.t>best.t)) best=r; });
     if (best) trend=last.press-best.press;
   }
-  return { hi:hi, lo:lo, gust:gust, trend:trend,
+  return { hi:hi, lo:lo, gust:gust, trend:trend, rows:rows,
     series: rows.filter(function(r){ return r.temp!=null; }).map(function(r){ return {t:r.t, v:r.temp}; }) };
 }
 
@@ -311,25 +341,36 @@ function icon(c){
   if (c===32||c===36) return "☀️"; if (c===34) return "🌤"; return "·";
 }
 
-/* ---------- Rain history (month / year) ---------- */
-function loadRain(){ rainCache = load(rainKey()) || {}; }
-function saveRain(){ save(rainKey(), rainCache); }
+/* ---------- Daily history: rain + high/low per day, cached on the iPad ---------- */
+// days["YYYY-MM-DD"] = {r: rain inches (-1 = station had no data), hi, lo}
+function daysKey(){ return "wx.days."+(demo?"DEMO":cfg.station); }
+function loadDays(){ days = load(daysKey()) || {}; }
+function saveDays(){ save(daysKey(), days); }
+function dayEntry(imp){
+  return imp ? {r:imp.precipTotal!=null?imp.precipTotal:-1, hi:imp.tempHigh, lo:imp.tempLow} : {r:-1, hi:null, lo:null};
+}
+function histStart(){ var n=new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()-366); }
+function todayEntry(){
+  var c=state.cur, t=state.today||{}, hi=t.hi, lo=t.lo;
+  if (c && c.temp!=null){ if (hi==null||c.temp>hi) hi=c.temp; if (lo==null||c.temp<lo) lo=c.temp; }
+  return {r:c?(c.rainToday||0):-1, hi:hi, lo:lo};
+}
 function rainTotals(){
   var now=new Date(), m=now.getMonth(), today=ymd(now), tr=(state.cur&&state.cur.rainToday)||0;
   var month=tr, year=tr, missing=0, offline=0, first=null;
   for (var d=new Date(now.getFullYear(),0,1); ymd(d)<today; d.setDate(d.getDate()+1)){
-    var k=ymd(d), v=rainCache[k];
-    if (v==null){ missing++; continue; }
-    if (v<0){ offline++; continue; }
+    var k=ymd(d), v=days[k];
+    if (!v){ missing++; continue; }
+    if (v.r<0){ offline++; continue; }
     if (!first) first=k;
-    year+=v; if (d.getMonth()===m) month+=v;
+    year+=v.r; if (d.getMonth()===m) month+=v.r;
   }
   return {month:month, year:year, missing:missing, offline:offline, first:first};
 }
 function missingDates(){
-  var now=new Date(), today=ymd(now), out=[];
-  for (var d=new Date(now.getFullYear(),0,1); ymd(d)<today; d.setDate(d.getDate()+1)){
-    var k=ymd(d); if (rainCache[k]==null) out.push(k);
+  var today=ymd(new Date()), out=[];
+  for (var d=histStart(); ymd(d)<today; d.setDate(d.getDate()+1)){
+    var k=ymd(d); if (!days[k]) out.push(k);
   }
   return out.reverse(); // newest first, so this month fills in first
 }
@@ -340,36 +381,47 @@ function backfillRain(){
   api("/v2/pws/dailysummary/7day", {stationId:cfg.station, numericPrecision:"decimal"}).then(function(j){
     ((j && j.summaries) || []).forEach(function(s){
       var k=(s.obsTimeLocal||"").slice(0,10);
-      if (k && k<today) rainCache[k] = (s.imperial && s.imperial.precipTotal!=null) ? s.imperial.precipTotal : -1;
+      if (k && k<today) days[k] = dayEntry(s.imperial);
     });
-    saveRain(); renderRain();
-    var todo = missingDates();
-    return todo.reduce(function(p,k){
+    saveDays(); renderRain(); if (chartsOpen) renderCharts();
+    return missingDates().reduce(function(p,k){
       return p.then(function(){ return sleep(BACKFILL_GAP); }).then(function(){
         return api("/v2/pws/history/daily", {stationId:cfg.station, date:k.replace(/-/g,""), numericPrecision:"decimal"});
       }).then(function(jj){
         var o = jj && jj.observations && jj.observations[0];
-        rainCache[k] = (o && o.imperial && o.imperial.precipTotal!=null) ? o.imperial.precipTotal : -1;
-        saveRain(); renderRain();
+        days[k] = dayEntry(o && o.imperial);
+        saveDays(); renderRain(); if (chartsOpen) renderCharts();
       });
     }, Promise.resolve());
-  }).catch(function(e){ console.warn("rain backfill:", e); })
+  }).catch(function(e){ console.warn("history backfill:", e); })
     .then(function(){ backfilling=false; renderRain(); });
 }
 
 /* ---------- Sample data for preview ---------- */
 function demoData(){
-  var now=Date.now(), series=[];
-  for (var k=288;k>=0;k--){ var t=now-k*300e3, h=new Date(t).getHours()+new Date(t).getMinutes()/60;
-    series.push({t:t, v:36+7*Math.sin((h-9)/24*2*Math.PI)+Math.sin(k/7)*0.6}); }
-  state.cur={ time:new Date(now-90e3), name:"East Falmouth (sample)", temp:series[series.length-1].v, feels:31.4,
-    dew:27.2, hum:68, wind:12.4, gust:21.0, dir:310, press:30.04, rate:0.00, rainToday:0.18 };
-  state.today={ hi:43.1, lo:29.6, gust:27.5, trend:0.05, series:series };
+  var now=Date.now(), rows=[], cum=0, lastDate=null;
+  for (var k=288;k>=0;k--){
+    var t=now-k*300e3, dt=new Date(t), h=dt.getHours()+dt.getMinutes()/60, date=ymd(dt);
+    if (date!==lastDate){ cum=0; lastDate=date; }
+    if (date===ymd(new Date()) && h>=3 && h<6.5) cum+=0.0042;      // early-morning shower today
+    if (date!==ymd(new Date()) && h>=15 && h<16) cum+=0.004;       // brief one yesterday afternoon
+    rows.push({t:t, date:date, temp:36+7*Math.sin((h-9)/24*2*Math.PI)+Math.sin(k/7)*0.6, rain:+cum.toFixed(2)});
+  }
+  var series=rows.map(function(r){ return {t:r.t, v:r.temp}; });
+  state.cur={ time:new Date(now-90e3), name:"East Falmouth (sample)", temp:rows[rows.length-1].temp, feels:31.4,
+    dew:27.2, hum:68, wind:12.4, gust:21.0, dir:310, press:30.04, rate:0.00, rainToday:rows[rows.length-1].rain };
+  state.today={ hi:43.1, lo:29.6, gust:27.5, trend:0.05, series:series, rows:rows };
   state.fc=[["Today",43,30,30,10,"Mostly sunny"],["Mon",46,35,26,20,"Cloudy"],["Tue",49,41,12,80,"Rain"],
     ["Wed",44,33,28,30,"P cloudy"],["Thu",40,28,32,0,"Sunny"]].map(function(a){
     return {day:a[0],hi:a[1],lo:a[2],icon:a[3],pop:a[4],phrase:a[5]}; });
-  rainCache={}; var d=new Date(); d.setDate(d.getDate()-1);
-  for (var n=0;n<346;n++){ rainCache[ymd(d)] = (n%4===0)?+(Math.abs(Math.sin(n))*0.6).toFixed(2):0; d.setDate(d.getDate()-1); }
+  days={}; var d=histStart(), seed=7;
+  function rnd(){ seed=(seed*9301+49297)%233280; return seed/233280; }
+  while (ymd(d)<ymd(new Date())){
+    var doy=(d-new Date(d.getFullYear(),0,0))/864e5, mean=52-21*Math.cos((doy-25)/365*2*Math.PI);
+    var wet=rnd()<0.3, r=wet?+(Math.pow(rnd(),2)*1.4+0.02).toFixed(2):0;
+    days[ymd(d)]={ r:r, hi:+(mean+7+rnd()*6-(wet?3:0)).toFixed(1), lo:+(mean-8+rnd()*5).toFixed(1) };
+    d.setDate(d.getDate()+1);
+  }
 }
 
 /* ---------- Rendering ---------- */
@@ -403,10 +455,11 @@ function render(){
   }
   drawSpark(t.series||[]);
   renderRain(); renderForecast();
+  if (chartsOpen) renderCharts();
 }
 function renderRain(){
   var r=rainTotals(), now=new Date();
-  var none = !state.cur && !Object.keys(rainCache).length;
+  var none = !state.cur && !Object.keys(days).length;
   setText("rMonth", none ? "--" : f(r.month,2)+"<small>in</small>");
   setText("rYear", none ? "--" : f(r.year,2)+"<small>in</small>");
   setText("rMonthL", now.toLocaleDateString([], {month:"long"}));
@@ -466,6 +519,206 @@ function showError(msg){
   if (msg){ b.textContent=msg; b.style.display="block"; } else b.style.display="none";
 }
 
+/* ---------- Charts (Day / Week / Month / Year) ---------- */
+var C = { grid:"#1f3a55", axis:"#8ea8be", text:"#eaf2f8", warm:"#ffb74d", rain:"#4dd0e1", surface:"#0e2133" };
+var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+var WK=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+function avg(a){ return a.reduce(function(x,y){ return x+y; },0)/a.length; }
+function hourLabel(h){ return h===0?"12a":h<12?h+"a":h===12?"12p":(h-12)+"p"; }
+
+function bucketsDay(){
+  var rows=((state.today&&state.today.rows)||[]).slice().sort(function(a,b){ return a.t-b.t; });
+  var nowH=Math.floor(Date.now()/3600e3), out=[], byH={}, prev=null, first=rows.length?Math.floor(rows[0].t/3600e3):nowH;
+  rows.forEach(function(r){
+    var h=Math.floor(r.t/3600e3), b=byH[h]||(byH[h]={temps:[], r:0});
+    if (r.temp!=null) b.temps.push(r.temp);
+    if (r.rain!=null){
+      if (prev && prev.date===r.date) b.r+=Math.max(0, r.rain-prev.rain);
+      else if (prev) b.r+=r.rain;                 // rain gauge total resets at midnight
+      prev=r;
+    }
+  });
+  for (var h=nowH-23; h<=nowH; h++){
+    var b=byH[h], d=new Date(h*3600e3);
+    out.push({ t:h*3600e3, x:hourLabel(d.getHours()), showX:d.getHours()%3===0,
+      temp:b&&b.temps.length?avg(b.temps):null, r:h<first?null:(b?+b.r.toFixed(2):0),
+      tip:d.toLocaleTimeString([], {hour:"numeric"})+" – "+new Date((h+1)*3600e3).toLocaleTimeString([], {hour:"numeric"}) });
+  }
+  return { rows:rows, b:out };
+}
+function bucketsDays(n){
+  var now=new Date(), out=[];
+  for (var i=n-1;i>=0;i--){
+    var d=new Date(now.getFullYear(), now.getMonth(), now.getDate()-i), k=ymd(d), e=i===0?todayEntry():days[k];
+    out.push({ d:d, hi:e?e.hi:null, lo:e?e.lo:null, r:(e&&e.r>=0)?e.r:null,
+      x:n<=7?WK[d.getDay()]+" "+d.getDate():MON[d.getMonth()]+" "+d.getDate(),
+      showX:n<=7 || (n-1-i)%5===0 || i===0,
+      tip:(i===0?"Today, ":WK[d.getDay()]+", ")+MON[d.getMonth()]+" "+d.getDate() });
+  }
+  return out;
+}
+function bucketsMonths(){
+  var now=new Date(), today=ymd(now), out=[];
+  for (var i=11;i>=0;i--){
+    var m0=new Date(now.getFullYear(), now.getMonth()-i, 1), m=m0.getMonth(), r=0, rn=0, his=[], los=[];
+    for (var d=new Date(m0); d.getMonth()===m && ymd(d)<=today; d.setDate(d.getDate()+1)){
+      var k=ymd(d), e=k===today?todayEntry():days[k];
+      if (!e) continue;
+      if (e.r>=0){ r+=e.r; rn++; }
+      if (e.hi!=null) his.push(e.hi); if (e.lo!=null) los.push(e.lo);
+    }
+    out.push({ d:m0, hi:his.length?avg(his):null, lo:los.length?avg(los):null, r:rn?+r.toFixed(2):null, n:rn,
+      x:MON[m], showX:true, tip:MON[m]+" "+m0.getFullYear()+(i===0?" (so far)":"") });
+  }
+  return out;
+}
+
+function frame(svg){
+  var bb=svg.getBoundingClientRect(), w=Math.max(240, Math.round(bb.width)), h=Math.max(120, Math.round(bb.height));
+  svg.setAttribute("viewBox", "0 0 "+w+" "+h);
+  return { w:w, h:h, l:46, r:14, t:18, b:26 };
+}
+function niceTicks(lo, hi, n, steps){
+  if (hi-lo<1e-9){ hi=lo+1; }
+  var raw=(hi-lo)/n, mag=Math.pow(10, Math.floor(Math.log(raw)/Math.LN10)), step=mag;
+  (steps||[1,2,2.5,5,10]).some(function(s){ if (s*mag>=raw){ step=s*mag; return true; } return false; });
+  var a=Math.floor(lo/step)*step, b=Math.ceil(hi/step)*step, out=[];
+  for (var v=a; v<=b+step/1e6; v+=step) out.push(+v.toFixed(4));
+  return out;
+}
+function axes(F, tk, fmt){
+  var a=tk[0], b=tk[tk.length-1], ph=F.h-F.t-F.b;
+  var y=function(v){ return F.t+ph*(1-(v-a)/((b-a)||1)); };
+  var g=tk.map(function(v){
+    return '<line x1="'+F.l+'" x2="'+(F.w-F.r)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'" stroke="'+C.grid+'" stroke-width="1"/>'+
+      '<text x="'+(F.l-8)+'" y="'+(y(v)+4).toFixed(1)+'" fill="'+C.axis+'" font-size="12" text-anchor="end">'+fmt(v)+'</text>';
+  }).join("");
+  return { y:y, svg:g };
+}
+function slots(F, n){ var pw=F.w-F.l-F.r, sw=pw/n; return { sw:sw, bw:Math.max(2, Math.min(24, sw-2)), cx:function(i){ return F.l+sw*(i+0.5); } }; }
+function xLabels(F, S, b){
+  return b.map(function(o,i){ return o.showX ? '<text x="'+S.cx(i).toFixed(1)+'" y="'+(F.h-6)+'" fill="'+C.axis+'" font-size="12" text-anchor="middle">'+o.x+'</text>' : ""; }).join("");
+}
+function hits(F, S, n){
+  var s=""; for (var i=0;i<n;i++) s+='<rect data-i="'+i+'" x="'+(F.l+S.sw*i).toFixed(1)+'" y="0" width="'+S.sw.toFixed(1)+'" height="'+F.h+'" fill="transparent"/>';
+  return s;
+}
+function label(x, y, txt, anchor){ return '<text x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" fill="'+C.text+'" font-size="13" font-weight="600" text-anchor="'+(anchor||"middle")+'">'+txt+'</text>'; }
+function colPath(x, w, y0, y1){            // column: square at baseline, 4px rounded top
+  var r=Math.min(4, w/2, Math.max(0,y0-y1));
+  return '<path d="M'+x+','+y0+' L'+x+','+(y1+r)+' Q'+x+','+y1+' '+(x+r)+','+y1+' L'+(x+w-r)+','+y1+' Q'+(x+w)+','+y1+' '+(x+w)+','+(y1+r)+' L'+(x+w)+','+y0+' Z" fill="'+C.rain+'"/>';
+}
+
+function tempChart(svg, b, isDay, rows){
+  var F=frame(svg), vals=[];
+  if (isDay) rows.forEach(function(r){ if (r.temp!=null) vals.push(r.temp); });
+  else b.forEach(function(o){ if (o.hi!=null) vals.push(o.hi); if (o.lo!=null) vals.push(o.lo); });
+  if (!vals.length){ svg.innerHTML='<text x="'+F.w/2+'" y="'+F.h/2+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">'+(backfilling?"Loading history…":"No data yet")+'</text>'; return; }
+  var lo=Math.min.apply(null,vals), hi=Math.max.apply(null,vals);
+  var A=axes(F, niceTicks(lo-1, hi+1, 4), function(v){ return Math.round(v)+"°"; }), S=slots(F, b.length), out=A.svg;
+  if (isDay){
+    var t1=b[b.length-1].t+3600e3, t0=b[0].t, pw=F.w-F.l-F.r;
+    var X=function(t){ return F.l+pw*(t-t0)/(t1-t0); };
+    var pts=rows.filter(function(r){ return r.temp!=null && r.t>=t0; });
+    if (pts.length>1){
+      var line=pts.map(function(r){ return X(r.t).toFixed(1)+","+A.y(r.temp).toFixed(1); });
+      out+='<path d="M'+line[0]+" L"+line.join(" L")+" L"+X(pts[pts.length-1].t).toFixed(1)+","+(F.h-F.b)+" L"+X(pts[0].t).toFixed(1)+","+(F.h-F.b)+' Z" fill="'+C.warm+'" fill-opacity="0.1"/>';
+      out+='<polyline points="'+line.join(" ")+'" fill="none" stroke="'+C.warm+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+      var mx=pts[0], mn=pts[0], last=pts[pts.length-1];
+      pts.forEach(function(r){ if (r.temp>mx.temp) mx=r; if (r.temp<mn.temp) mn=r; });
+      [[mx,-10],[mn,20]].forEach(function(p){
+        var x=X(p[0].t), y=A.y(p[0].temp);
+        out+='<circle cx="'+x.toFixed(1)+'" cy="'+y.toFixed(1)+'" r="4.5" fill="'+C.warm+'" stroke="'+C.surface+'" stroke-width="2"/>';
+        out+=label(Math.min(Math.max(x, F.l+16), F.w-F.r-16), y+p[1], Math.round(p[0].temp)+"°");
+      });
+      out+='<circle cx="'+X(last.t).toFixed(1)+'" cy="'+A.y(last.temp).toFixed(1)+'" r="4.5" fill="'+C.warm+'" stroke="'+C.surface+'" stroke-width="2"/>';
+    }
+  } else {
+    var labelAll = b.length<=12, maxI=-1, minI=-1;
+    b.forEach(function(o,i){ if (o.hi!=null && (maxI<0||o.hi>b[maxI].hi)) maxI=i; if (o.lo!=null && (minI<0||o.lo<b[minI].lo)) minI=i; });
+    b.forEach(function(o,i){
+      if (o.hi==null || o.lo==null) return;
+      var x=S.cx(i)-S.bw/2, y1=A.y(o.hi), y0=A.y(o.lo), h=Math.max(3, y0-y1);
+      out+='<rect x="'+x.toFixed(1)+'" y="'+y1.toFixed(1)+'" width="'+S.bw.toFixed(1)+'" height="'+h.toFixed(1)+'" rx="'+Math.min(4,S.bw/2)+'" fill="'+C.warm+'"/>';
+      if (labelAll || i===maxI) out+=label(S.cx(i), y1-6, Math.round(o.hi)+"°");
+      if (labelAll || i===minI) out+=label(S.cx(i), y1+h+16, Math.round(o.lo)+"°");
+    });
+  }
+  out+=xLabels(F, S, b)+hits(F, S, b.length);
+  svg.innerHTML=out;
+}
+
+function rainChart(svg, b, isDay){
+  var F=frame(svg), vals=b.map(function(o){ return o.r; }).filter(function(v){ return v!=null; });
+  var mx=vals.length?Math.max.apply(null,vals):0;
+  var A=axes(F, niceTicks(0, Math.max(mx, isDay?0.1:0.25), 4, [1,2,5,10]), function(v){ return String(+v.toFixed(3)); });
+  var S=slots(F, b.length), out=A.svg, base=F.h-F.b, maxI=-1, labelAll=b.length<=12;
+  b.forEach(function(o,i){ if (o.r!=null && o.r>0 && (maxI<0||o.r>b[maxI].r)) maxI=i; });
+  b.forEach(function(o,i){
+    if (o.r==null || o.r<=0) return;
+    var x=S.cx(i)-S.bw/2, y1=Math.min(A.y(o.r), base-2);
+    out+=colPath(+x.toFixed(1), +S.bw.toFixed(1), base, +y1.toFixed(1));
+    if ((labelAll && !isDay) || i===maxI) out+=label(S.cx(i), y1-6, o.r.toFixed(2));
+  });
+  if (!vals.length) out+='<text x="'+F.w/2+'" y="'+F.h/2+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">'+(backfilling?"Loading history…":"No data yet")+'</text>';
+  else if (mx===0) out+='<text x="'+((F.l+F.w-F.r)/2)+'" y="'+(F.t+30)+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">No rain</text>';
+  out+=xLabels(F, S, b)+hits(F, S, b.length);
+  svg.innerHTML=out;
+}
+
+function sumR(b){ return b.reduce(function(s,o){ return s+(o.r||0); },0); }
+function renderCharts(){
+  [].forEach.call($("tabs").children, function(btn){ btn.className = btn.getAttribute("data-r")===chartRange ? "on" : ""; });
+  var R=chartRange, b, tempNote="", rainNote="";
+  if (R==="day"){
+    var D=bucketsDay(); b=D.b; tempChart($("cTemp"), b, true, D.rows); rainChart($("cRain"), b, true);
+    var tv=D.rows.filter(function(r){ return r.temp!=null; }).map(function(r){ return r.temp; });
+    $("cTempL").textContent="Temperature · last 24 hours";
+    tempNote = tv.length ? "High "+Math.round(Math.max.apply(null,tv))+"° · Low "+Math.round(Math.min.apply(null,tv))+"°" : "";
+    $("cRainL").textContent="Rain per hour (in)";
+    rainNote = "Last 24 h "+sumR(b).toFixed(2)+" in";
+  } else {
+    b = R==="week" ? bucketsDays(7) : R==="month" ? bucketsDays(30) : bucketsMonths();
+    tempChart($("cTemp"), b, false); rainChart($("cRain"), b, false);
+    $("cTempL").textContent = R==="year" ? "Temperature · avg daily high & low by month" : "Temperature · daily high & low";
+    $("cRainL").textContent = R==="year" ? "Rain per month (in)" : "Rain per day (in)";
+    rainNote = (R==="week"?"7-day":R==="month"?"30-day":"12-month")+" total "+sumR(b).toFixed(2)+" in"+(backfilling?" · loading history…":"");
+  }
+  $("cTempN").textContent=tempNote; $("cRainN").textContent=rainNote;
+  tipRows = b.map(function(o){
+    var t='<b>'+o.tip+'</b>';
+    if (R==="day") t+='<br><span class="k" style="background:'+C.warm+'"></span>'+(o.temp!=null?f(o.temp,1)+"°F avg":"no data");
+    else t+='<br><span class="k" style="background:'+C.warm+'"></span>'+(o.hi!=null?(R==="year"?"Avg high ":"High ")+f(o.hi,0)+"° · "+(R==="year"?"avg low ":"low ")+f(o.lo,0)+"°":"no data");
+    t+='<br><span class="k" style="background:'+C.rain+'"></span>'+(o.r!=null?"Rain "+o.r.toFixed(2)+" in"+(R==="year"&&o.n?" ("+o.n+" days)":""):"no rain data");
+    return t;
+  });
+}
+function showTip(e){
+  var el=e.target, i=el && el.getAttribute && el.getAttribute("data-i"), tip=$("tip");
+  if (i==null || !tipRows[i]){ hideTip(); return; }
+  tip.innerHTML=tipRows[i]; tip.style.display="block";
+  var w=tip.offsetWidth, h=tip.offsetHeight, x=e.clientX+14, y=e.clientY-h-12;
+  if (x+w>window.innerWidth-8) x=e.clientX-w-14;
+  if (y<8) y=e.clientY+18;
+  tip.style.left=x+"px"; tip.style.top=y+"px";
+  clearTimeout(showTip.t); showTip.t=setTimeout(hideTip, 5000);
+}
+function hideTip(){ $("tip").style.display="none"; }
+function openCharts(){ chartsOpen=true; document.body.className="show-charts"; $("chartsBtn").textContent="◀ Dashboard"; renderCharts(); bumpIdle(); }
+function closeCharts(){ chartsOpen=false; document.body.className=""; $("chartsBtn").textContent="📈 Charts"; hideTip(); clearTimeout(idleTimer); }
+function bumpIdle(){ clearTimeout(idleTimer); idleTimer=setTimeout(closeCharts, 3*60*1000); }   // wall display: drift back to the dashboard
+$("chartsBtn").onclick=function(){ chartsOpen ? closeCharts() : openCharts(); };
+document.querySelector(".temp").onclick=function(){ chartRange="day"; openCharts(); };
+document.querySelector(".rain").onclick=function(){ chartRange="month"; openCharts(); };
+[].forEach.call($("tabs").children, function(btn){
+  btn.onclick=function(){ chartRange=btn.getAttribute("data-r"); hideTip(); renderCharts(); bumpIdle(); };
+});
+["cTemp","cRain"].forEach(function(id){
+  $(id).addEventListener("pointerdown", function(e){ showTip(e); bumpIdle(); });
+  $(id).addEventListener("pointermove", function(e){ if (e.pointerType!=="mouse" || e.buttons===0) showTip(e); });
+});
+window.addEventListener("resize", function(){ if (chartsOpen) renderCharts(); });
+
 /* ---------- Refresh loop ---------- */
 function refreshCurrent(){
   if (demo){ render(); return Promise.resolve(); }
@@ -486,7 +739,7 @@ function start(){
   state={cur:null,today:null,fc:null}; fcAt=0;
   if (demo){ demoData(); render(); return; }
   if (!cfg.station || !cfg.key){ openSettings(); return; }
-  loadRain();
+  loadDays();
   refreshCurrent().then(function(){ refreshToday(); backfillRain(); });
   timers.push(setInterval(refreshCurrent, CUR_MS));
   timers.push(setInterval(refreshToday, DAY_MS));
@@ -506,10 +759,11 @@ $("save").onclick=function(){
   cfg={station:s, key:k, demo:false}; demo=false; save("wx.cfg",cfg); closeSettings(); start();
 };
 $("demoBtn").onclick=function(){ cfg.demo=true; demo=true; save("wx.cfg",cfg); closeSettings(); start(); };
+$("resetRain").title="";
 $("resetRain").onclick=function(){
   if (demo) return;
-  if (confirm("Clear saved rain history and reload it from Weather Underground?")){
-    rainCache={}; saveRain(); closeSettings(); backfillRain(); renderRain();
+  if (confirm("Clear saved history and reload it from Weather Underground?")){
+    days={}; saveDays(); closeSettings(); backfillRain(); renderRain();
   }
 };
 document.addEventListener("visibilitychange", function(){

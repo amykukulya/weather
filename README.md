@@ -16,8 +16,9 @@ The API key is saved only on the iPad (in the page's local storage), never in th
 ## What it shows
 - Temperature, feels-like, today's high and low, and a 24-hour chart
 - Wind speed, direction and gusts
-- Rain: today, rate, month to date, year to date (history loads once, then is cached on the iPad)
+- Rain: today, rate, month to date, year to date (the past year loads once, then is cached on the iPad)
 - Humidity, dew point, pressure and its 3-hour trend
 - 5-day forecast
+- **Charts** (tap 📈 Charts, the temperature tile, or the rain tile): Day (24 h temperature + hourly rain), Week and Month (daily high/low + daily rain), Year (average high/low + rain per month). Tap any bar for details; it returns to the dashboard after 3 minutes idle.
 
 Refresh rates stay under Weather Underground's free limit of 1,500 calls a day.
