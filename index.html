@@ -127,6 +127,9 @@ body.show-charts .charts{display:grid}
 .tabrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 #rtabs{display:none}
 body.rain-mode #rtabs{display:flex}
+#wtabs{display:none}
+body.wind-mode #wtabs{display:flex}
+.wind{cursor:pointer}
 .tabs{display:flex;gap:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;align-self:start;justify-self:start}
 .tabs button{font-size:16px;padding:8px 18px;border-radius:9px;border:0;background:transparent;color:var(--muted);font-weight:600}
 .tabs button.on{background:var(--panel2);color:var(--text)}
@@ -206,11 +209,15 @@ body.rain-mode #rtabs{display:flex}
       <div class="tabs" id="tabs">
         <button data-r="day">Day</button><button data-r="week">Week</button>
         <button data-r="month">Month</button><button data-r="year">Year</button>
-        <button data-r="rain">🌧 Rain</button>
+        <button data-r="rain">🌧 Rain</button><button data-r="wind">💨 Wind</button>
       </div>
       <div class="tabs" id="rtabs">
         <button data-g="daily">Daily</button><button data-g="weekly">Weekly</button>
         <button data-g="monthly">Monthly</button><button data-g="yearly">Yearly</button>
+      </div>
+      <div class="tabs" id="wtabs">
+        <button data-w="day">Day</button><button data-w="week">Week</button>
+        <button data-w="month">Month</button><button data-w="year">Year</button>
       </div>
     </div>
     <div class="ccard"><div class="chead"><span class="label" id="cTempL">Temperature</span><span class="cnote num" id="cTempN"></span></div><svg id="cTemp"></svg></div>
@@ -309,7 +316,7 @@ function fetchToday(){
     var obs = (j && j.observations) || [];
     return summarize(obs.map(function(o){ var i=o.imperial||{}; return {
       t:o.epoch*1000, date:(o.obsTimeLocal||"").slice(0,10), temp:i.tempAvg, hi:i.tempHigh, lo:i.tempLow,
-      gust:i.windgustHigh, rain:i.precipTotal, press:(i.pressureMax!=null&&i.pressureMin!=null)?(i.pressureMax+i.pressureMin)/2:i.pressureMax };}));
+      gust:i.windgustHigh, wind:i.windspeedAvg, dir:o.winddirAvg, rain:i.precipTotal, press:(i.pressureMax!=null&&i.pressureMin!=null)?(i.pressureMax+i.pressureMin)/2:i.pressureMax };}));
   });
 }
 function summarize(rows){
@@ -359,7 +366,9 @@ function daysKey(){ return "wx.days."+(demo?"DEMO":cfg.station); }
 function loadDays(){ days = load(daysKey()) || {}; }
 function saveDays(){ save(daysKey(), days); }
 function dayEntry(imp){
-  return imp ? {r:imp.precipTotal!=null?imp.precipTotal:-1, hi:imp.tempHigh, lo:imp.tempLow} : {r:-1, hi:null, lo:null};
+  return imp ? {r:imp.precipTotal!=null?imp.precipTotal:-1, hi:imp.tempHigh, lo:imp.tempLow,
+      g:imp.windgustHigh!=null?imp.windgustHigh:null, w:imp.windspeedAvg!=null?imp.windspeedAvg:null, s:imp.windspeedHigh!=null?imp.windspeedHigh:null}
+    : {r:-1, hi:null, lo:null, g:null, w:null, s:null};
 }
 function histStart(){   // back to Jan 1 of last year, so this year can be compared with last
   var n=new Date(), a=new Date(n.getFullYear()-1, 0, 1), b=new Date(n.getFullYear(), n.getMonth(), n.getDate()-366);
@@ -376,7 +385,10 @@ function bfCount(add){
 function todayEntry(){
   var c=state.cur, t=state.today||{}, hi=t.hi, lo=t.lo;
   if (c && c.temp!=null){ if (hi==null||c.temp>hi) hi=c.temp; if (lo==null||c.temp<lo) lo=c.temp; }
-  return {r:c?(c.rainToday||0):-1, hi:hi, lo:lo};
+  var td=ymd(new Date()), rows=(t.rows||[]).filter(function(r){ return r.date===td; }), g=t.gust, ws=[];
+  if (c && c.gust!=null && (g==null||c.gust>g)) g=c.gust;
+  rows.forEach(function(r){ if (r.wind!=null) ws.push(r.wind); });
+  return {r:c?(c.rainToday||0):-1, hi:hi, lo:lo, g:g, w:ws.length?avg(ws):(c?c.wind:null)};
 }
 function rainTotals(){
   var now=new Date(), m=now.getMonth(), today=ymd(now), tr=(state.cur&&state.cur.rainToday)||0;
@@ -393,7 +405,7 @@ function rainTotals(){
 function missingDates(){
   var today=ymd(new Date()), out=[];
   for (var d=histStart(); ymd(d)<today; d.setDate(d.getDate()+1)){
-    var k=ymd(d); if (!days[k]) out.push(k);
+    var k=ymd(d), e=days[k]; if (!e || (e.r>=0 && e.g===undefined)) out.push(k);
   }
   return out.reverse(); // newest first, so this month fills in first
 }
@@ -437,7 +449,9 @@ function demoData(){
     if (date!==lastDate){ cum=0; lastDate=date; }
     if (date===ymd(new Date()) && h>=3 && h<6.5) cum+=0.0042;      // early-morning shower today
     if (date!==ymd(new Date()) && h>=15 && h<16) cum+=0.004;       // brief one yesterday afternoon
-    rows.push({t:t, date:date, temp:36+7*Math.sin((h-9)/24*2*Math.PI)+Math.sin(k/7)*0.6, rain:+cum.toFixed(2)});
+    var wnd=Math.max(0, 9+5*Math.sin((h-14)/24*2*Math.PI)+3*Math.sin(k/5));
+    rows.push({t:t, date:date, temp:36+7*Math.sin((h-9)/24*2*Math.PI)+Math.sin(k/7)*0.6, rain:+cum.toFixed(2),
+      wind:+wnd.toFixed(1), gust:+(wnd*1.6+2+Math.abs(Math.sin(k*1.7))*4).toFixed(1), dir:(250+k*0.35+Math.sin(k/9)*25)%360});
   }
   var series=rows.map(function(r){ return {t:r.t, v:r.temp}; });
   state.cur={ time:new Date(now-90e3), name:"East Falmouth (sample)", temp:rows[rows.length-1].temp, feels:31.4,
@@ -451,7 +465,9 @@ function demoData(){
   while (ymd(d)<ymd(new Date())){
     var doy=(d-new Date(d.getFullYear(),0,0))/864e5, mean=52-21*Math.cos((doy-25)/365*2*Math.PI);
     var wet=rnd()<0.3, r=wet?+(Math.pow(rnd(),2)*1.4+0.02).toFixed(2):0;
-    days[ymd(d)]={ r:r, hi:+(mean+7+rnd()*6-(wet?3:0)).toFixed(1), lo:+(mean-8+rnd()*5).toFixed(1) };
+    var wavg=+(5+rnd()*6+(wet?4:0)+3*Math.cos((doy-30)/365*2*Math.PI)).toFixed(1);
+    days[ymd(d)]={ r:r, hi:+(mean+7+rnd()*6-(wet?3:0)).toFixed(1), lo:+(mean-8+rnd()*5).toFixed(1),
+      w:wavg, g:+(wavg*2.2+rnd()*10).toFixed(1), s:+(wavg*1.6).toFixed(1) };
     d.setDate(d.getDate()+1);
   }
 }
@@ -552,7 +568,7 @@ function showError(msg){
 }
 
 /* ---------- Charts (Day / Week / Month / Year) ---------- */
-var C = { grid:"#1f3a55", axis:"#8ea8be", text:"#eaf2f8", warm:"#ffb74d", rain:"#4dd0e1", surface:"#0e2133" };
+var C = { wind:"#4caf50", gust:"#ab47bc", grid:"#1f3a55", axis:"#8ea8be", text:"#eaf2f8", warm:"#ffb74d", rain:"#4dd0e1", surface:"#0e2133" };
 var MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 var WK=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 function avg(a){ return a.reduce(function(x,y){ return x+y; },0)/a.length; }
@@ -582,7 +598,7 @@ function bucketsDays(n){
   var now=new Date(), out=[];
   for (var i=n-1;i>=0;i--){
     var d=new Date(now.getFullYear(), now.getMonth(), now.getDate()-i), k=ymd(d), e=i===0?todayEntry():days[k];
-    out.push({ d:d, hi:e?e.hi:null, lo:e?e.lo:null, r:(e&&e.r>=0)?e.r:null,
+    out.push({ d:d, hi:e?e.hi:null, lo:e?e.lo:null, r:(e&&e.r>=0)?e.r:null, g:e&&e.g!=null?e.g:null, w:e&&e.w!=null?e.w:null,
       x:n<=7?WK[d.getDay()]+" "+d.getDate():MON[d.getMonth()]+" "+d.getDate(),
       showX:n<=7 || (n-1-i)%5===0 || i===0,
       tip:(i===0?"Today, ":WK[d.getDay()]+", ")+MON[d.getMonth()]+" "+d.getDate() });
@@ -592,14 +608,15 @@ function bucketsDays(n){
 function bucketsMonths(){
   var now=new Date(), today=ymd(now), out=[];
   for (var i=11;i>=0;i--){
-    var m0=new Date(now.getFullYear(), now.getMonth()-i, 1), m=m0.getMonth(), r=0, rn=0, his=[], los=[];
+    var m0=new Date(now.getFullYear(), now.getMonth()-i, 1), m=m0.getMonth(), r=0, rn=0, his=[], los=[], gmax=null, wl=[];
     for (var d=new Date(m0); d.getMonth()===m && ymd(d)<=today; d.setDate(d.getDate()+1)){
       var k=ymd(d), e=k===today?todayEntry():days[k];
       if (!e) continue;
       if (e.r>=0){ r+=e.r; rn++; }
       if (e.hi!=null) his.push(e.hi); if (e.lo!=null) los.push(e.lo);
+      if (e.g!=null && (gmax==null||e.g>gmax)) gmax=e.g; if (e.w!=null) wl.push(e.w);
     }
-    out.push({ d:m0, hi:his.length?avg(his):null, lo:los.length?avg(los):null, r:rn?+r.toFixed(2):null, n:rn,
+    out.push({ d:m0, hi:his.length?avg(his):null, lo:los.length?avg(los):null, r:rn?+r.toFixed(2):null, n:rn, g:gmax, w:wl.length?avg(wl):null,
       x:MON[m], showX:true, tip:MON[m]+" "+m0.getFullYear()+(i===0?" (so far)":"") });
   }
   return out;
@@ -636,9 +653,9 @@ function hits(F, S, n){
   return s;
 }
 function label(x, y, txt, anchor){ return '<text x="'+x.toFixed(1)+'" y="'+y.toFixed(1)+'" fill="'+C.text+'" font-size="13" font-weight="600" text-anchor="'+(anchor||"middle")+'">'+txt+'</text>'; }
-function colPath(x, w, y0, y1){            // column: square at baseline, 4px rounded top
+function colPath(x, w, y0, y1, color){            // column: square at baseline, 4px rounded top
   var r=Math.min(4, w/2, Math.max(0,y0-y1));
-  return '<path d="M'+x+','+y0+' L'+x+','+(y1+r)+' Q'+x+','+y1+' '+(x+r)+','+y1+' L'+(x+w-r)+','+y1+' Q'+(x+w)+','+y1+' '+(x+w)+','+(y1+r)+' L'+(x+w)+','+y0+' Z" fill="'+C.rain+'"/>';
+  return '<path d="M'+x+','+y0+' L'+x+','+(y1+r)+' Q'+x+','+y1+' '+(x+r)+','+y1+' L'+(x+w-r)+','+y1+' Q'+(x+w)+','+y1+' '+(x+w)+','+(y1+r)+' L'+(x+w)+','+y0+' Z" fill="'+(color||C.rain)+'"/>';
 }
 
 function tempChart(svg, b, isDay, rows){
@@ -680,20 +697,23 @@ function tempChart(svg, b, isDay, rows){
   svg.innerHTML=out;
 }
 
-function rainChart(svg, b, isDay){
-  var F=frame(svg), vals=b.map(function(o){ return o.r; }).filter(function(v){ return v!=null; });
+function rainChart(svg, b, isDay, opt){
+  opt = opt || {};
+  var key=opt.key||"r", color=opt.color||C.rain, dec=opt.dec!=null?opt.dec:2;
+  var F=frame(svg), vals=b.map(function(o){ return o[key]; }).filter(function(v){ return v!=null; });
   var mx=vals.length?Math.max.apply(null,vals):0;
-  var A=axes(F, niceTicks(0, Math.max(mx, isDay?0.1:0.25), 4, [1,2,5,10]), function(v){ return String(+v.toFixed(3)); });
+  var A=axes(F, niceTicks(0, Math.max(mx, opt.min || (isDay?0.1:0.25)), 4, [1,2,5,10]), function(v){ return String(+v.toFixed(3)); });
   var S=slots(F, b.length), out=A.svg, base=F.h-F.b, maxI=-1, labelAll=b.length<=12;
-  b.forEach(function(o,i){ if (o.r!=null && o.r>0 && (maxI<0||o.r>b[maxI].r)) maxI=i; });
+  b.forEach(function(o,i){ if (o[key]!=null && o[key]>0 && (maxI<0||o[key]>b[maxI][key])) maxI=i; });
   b.forEach(function(o,i){
-    if (o.r==null || o.r<=0) return;
-    var x=S.cx(i)-S.bw/2, y1=Math.min(A.y(o.r), base-2);
-    out+=colPath(+x.toFixed(1), +S.bw.toFixed(1), base, +y1.toFixed(1));
-    if ((labelAll && !isDay) || i===maxI) out+=label(S.cx(i), y1-6, o.r.toFixed(2));
+    var v=o[key];
+    if (v==null || v<=0) return;
+    var x=S.cx(i)-S.bw/2, y1=Math.min(A.y(v), base-2);
+    out+=colPath(+x.toFixed(1), +S.bw.toFixed(1), base, +y1.toFixed(1), color);
+    if ((labelAll && !isDay) || i===maxI) out+=label(S.cx(i), y1-6, v.toFixed(dec));
   });
   if (!vals.length) out+='<text x="'+F.w/2+'" y="'+F.h/2+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">'+(backfilling?"Loading history…":"No data yet")+'</text>';
-  else if (mx===0) out+='<text x="'+((F.l+F.w-F.r)/2)+'" y="'+(F.t+30)+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">No rain</text>';
+  else if (mx===0) out+='<text x="'+((F.l+F.w-F.r)/2)+'" y="'+(F.t+30)+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">'+(opt.none||"No rain")+'</text>';
   out+=xLabels(F, S, b)+hits(F, S, b.length);
   svg.innerHTML=out;
 }
@@ -817,11 +837,101 @@ function renderRainView(){
   });
 }
 
+/* ---------- Wind view: gust highs + average wind, and direction over the day ---------- */
+var windRange = "day";
+function swatch(c){ return '<span class="k" style="background:'+c+'"></span>'; }
+function windDayChart(svg, rows, b){
+  var F=frame(svg), t0=b[0].t, t1=b[b.length-1].t+3600e3, pw=F.w-F.l-F.r;
+  var X=function(t){ return F.l+pw*(t-t0)/(t1-t0); };
+  var pts=rows.filter(function(r){ return r.t>=t0; }), vals=[];
+  pts.forEach(function(r){ if (r.wind!=null) vals.push(r.wind); if (r.gust!=null) vals.push(r.gust); });
+  if (!vals.length){ svg.innerHTML='<text x="'+F.w/2+'" y="'+F.h/2+'" fill="'+C.axis+'" font-size="14" text-anchor="middle">No data yet</text>'; return null; }
+  var A=axes(F, niceTicks(0, Math.max(10, Math.max.apply(null,vals)), 4, [1,2,5,10]), function(v){ return String(v); }), out=A.svg, peak=null;
+  function line(key, color, fillOp){
+    var p=pts.filter(function(r){ return r[key]!=null; });
+    if (p.length<2) return "";
+    var xy=p.map(function(r){ return X(r.t).toFixed(1)+","+A.y(r[key]).toFixed(1); }), s="";
+    if (fillOp) s+='<path d="M'+xy[0]+" L"+xy.join(" L")+" L"+X(p[p.length-1].t).toFixed(1)+","+(F.h-F.b)+" L"+X(p[0].t).toFixed(1)+","+(F.h-F.b)+' Z" fill="'+color+'" fill-opacity="'+fillOp+'"/>';
+    return s+'<polyline points="'+xy.join(" ")+'" fill="none" stroke="'+color+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+  }
+  out+=line("gust", C.gust)+line("wind", C.wind, 0.12);
+  pts.forEach(function(r){ if (r.gust!=null && (!peak||r.gust>peak.gust)) peak=r; });
+  if (peak){
+    var px=X(peak.t), py=A.y(peak.gust);
+    out+='<circle cx="'+px.toFixed(1)+'" cy="'+py.toFixed(1)+'" r="4.5" fill="'+C.gust+'" stroke="'+C.surface+'" stroke-width="2"/>';
+    out+=label(Math.min(Math.max(px, F.l+30), F.w-F.r-30), py-10, Math.round(peak.gust)+" mph");
+  }
+  var S=slots(F, b.length);
+  svg.innerHTML=out+xLabels(F, S, b)+hits(F, S, b.length);
+  return peak;
+}
+function windDirChart(svg, rows, b){
+  var F=frame(svg), t0=b[0].t, t1=b[b.length-1].t+3600e3, pw=F.w-F.l-F.r, ph=F.h-F.t-F.b;
+  var X=function(t){ return F.l+pw*(t-t0)/(t1-t0); }, Y=function(d){ return F.t+ph*d/360; }, out="";
+  [["N",0],["E",90],["S",180],["W",270],["N",360]].forEach(function(a){
+    out+='<line x1="'+F.l+'" x2="'+(F.w-F.r)+'" y1="'+Y(a[1]).toFixed(1)+'" y2="'+Y(a[1]).toFixed(1)+'" stroke="'+C.grid+'" stroke-width="1"/>'+
+      '<text x="'+(F.l-8)+'" y="'+(Y(a[1])+4).toFixed(1)+'" fill="'+C.axis+'" font-size="12" text-anchor="end">'+a[0]+'</text>';
+  });
+  rows.forEach(function(r){
+    if (r.t<t0 || r.dir==null) return;
+    var calm = r.wind!=null && r.wind<1;
+    out+='<circle cx="'+X(r.t).toFixed(1)+'" cy="'+Y(((r.dir%360)+360)%360).toFixed(1)+'" r="3" fill="'+(calm?C.axis:C.wind)+'" fill-opacity="'+(calm?0.5:0.9)+'"/>';
+  });
+  var S=slots(F, b.length);
+  svg.innerHTML=out+xLabels(F, S, b)+hits(F, S, b.length);
+}
+function windHours(rows, b){       // per-hour avg wind, peak gust, prevailing direction
+  return b.map(function(o){
+    var rs=rows.filter(function(r){ return r.t>=o.t && r.t<o.t+3600e3; }), ws=[], g=null, sx=0, sy=0;
+    rs.forEach(function(r){
+      if (r.wind!=null) ws.push(r.wind);
+      if (r.gust!=null && (g==null||r.gust>g)) g=r.gust;
+      if (r.dir!=null){ var a=r.dir*Math.PI/180, wgt=(r.wind||0.1); sx+=Math.sin(a)*wgt; sy+=Math.cos(a)*wgt; }
+    });
+    var dir = (sx||sy) ? (Math.atan2(sx,sy)*180/Math.PI+360)%360 : null;
+    return { w:ws.length?avg(ws):null, g:g, dir:dir };
+  });
+}
+function renderWindView(){
+  [].forEach.call($("wtabs").children, function(btn){ btn.className = btn.getAttribute("data-w")===windRange ? "on" : ""; });
+  var R=windRange, b, tips;
+  if (R==="day"){
+    var D=bucketsDay(), rows=D.rows; b=D.b;
+    var peak=windDayChart($("cTemp"), rows, b); windDirChart($("cRain"), rows, b);
+    var H=windHours(rows, b), wl=rows.filter(function(r){ return r.wind!=null && r.t>=b[0].t; }).map(function(r){ return r.wind; });
+    $("cTempL").textContent="Wind · last 24 hours (mph)";
+    $("cTempN").innerHTML=(peak?'Peak gust '+Math.round(peak.gust)+' mph at '+new Date(peak.t).toLocaleTimeString([], {hour:"numeric", minute:"2-digit"})+(wl.length?' · avg '+avg(wl).toFixed(1)+' mph':'')+' ':'')+swatch(C.wind)+'Wind '+swatch(C.gust)+'Gusts';
+    $("cRainL").textContent="Wind direction (where it's blowing from)";
+    $("cRainN").textContent="";
+    tips=b.map(function(o,i){ var h=H[i];
+      return '<b>'+o.tip+'</b><br>'+swatch(C.wind)+'Avg wind '+(h.w!=null?h.w.toFixed(1)+' mph':'no data')+
+        '<br>'+swatch(C.gust)+'Peak gust '+(h.g!=null?Math.round(h.g)+' mph':'no data')+
+        (h.dir!=null?'<br>From '+dirName(h.dir):''); });
+    $("cTemp")._tips=$("cRain")._tips=tips;
+    return;
+  }
+  b = R==="week" ? bucketsDays(7) : R==="month" ? bucketsDays(30) : bucketsMonths();
+  rainChart($("cTemp"), b, false, {key:"g", color:C.gust, dec:0, min:10, none:"Calm"});
+  rainChart($("cRain"), b, false, {key:"w", color:C.wind, dec:1, min:5, none:"Calm"});
+  var gs=b.filter(function(o){ return o.g!=null; }), top=null;
+  gs.forEach(function(o){ if (!top||o.g>top.g) top=o; });
+  $("cTempL").textContent = R==="year" ? "Peak gust each month (mph)" : "Peak gust each day (mph)";
+  $("cTempN").textContent = top ? "Highest "+Math.round(top.g)+" mph · "+top.tip.replace(" (so far)","")+(backfilling||bfPaused?" · loading history…":"") : (backfilling?"Loading history…":"");
+  $("cRainL").textContent = R==="year" ? "Average wind each month (mph)" : "Average wind each day (mph)";
+  var wl=b.filter(function(o){ return o.w!=null; }).map(function(o){ return o.w; });
+  $("cRainN").textContent = wl.length ? "Overall avg "+avg(wl).toFixed(1)+" mph" : "";
+  tips=b.map(function(o){
+    return '<b>'+o.tip+'</b><br>'+swatch(C.gust)+(R==="year"?'Highest gust ':'Peak gust ')+(o.g!=null?Math.round(o.g)+' mph':'no data')+
+      '<br>'+swatch(C.wind)+'Avg wind '+(o.w!=null?o.w.toFixed(1)+' mph':'no data'); });
+  $("cTemp")._tips=$("cRain")._tips=tips;
+}
+
 function sumR(b){ return b.reduce(function(s,o){ return s+(o.r||0); },0); }
 function renderCharts(){
   [].forEach.call($("tabs").children, function(btn){ btn.className = btn.getAttribute("data-r")===chartRange ? "on" : ""; });
-  document.body.className = chartRange==="rain" ? "show-charts rain-mode" : "show-charts";
+  document.body.className = "show-charts"+(chartRange==="rain"?" rain-mode":chartRange==="wind"?" wind-mode":"");
   if (chartRange==="rain"){ renderRainView(); return; }
+  if (chartRange==="wind"){ renderWindView(); return; }
   var R=chartRange, b, tempNote="", rainNote="";
   if (R==="day"){
     var D=bucketsDay(); b=D.b; tempChart($("cTemp"), b, true, D.rows); rainChart($("cRain"), b, true);
@@ -864,6 +974,10 @@ function bumpIdle(){ clearTimeout(idleTimer); idleTimer=setTimeout(closeCharts, 
 $("chartsBtn").onclick=function(){ chartsOpen ? closeCharts() : openCharts(); };
 document.querySelector(".temp").onclick=function(){ chartRange="day"; openCharts(); };
 document.querySelector(".rain").onclick=function(){ chartRange="rain"; openCharts(); };
+document.querySelector(".wind").onclick=function(){ chartRange="wind"; openCharts(); };
+[].forEach.call($("wtabs").children, function(btn){
+  btn.onclick=function(){ windRange=btn.getAttribute("data-w"); hideTip(); renderCharts(); bumpIdle(); };
+});
 [].forEach.call($("rtabs").children, function(btn){
   btn.onclick=function(){ rainGran=btn.getAttribute("data-g"); hideTip(); renderCharts(); bumpIdle(); };
 });

@@ -19,6 +19,6 @@ The API key is saved only on the iPad (in the page's local storage), never in th
 - Rain: today, rate, month to date, year to date (history back to January of last year loads once (up to 500 days per day of loading, to stay under Weather Underground's limit), then is cached on the iPad)
 - Humidity, dew point, pressure and its 3-hour trend
 - 5-day forecast
-- **Charts** (tap 📈 Charts, the temperature tile, or the rain tile): Day (24 h temperature + hourly rain), Week and Month (daily high/low + daily rain), Year (average high/low + rain per month). **🌧 Rain** tab: rain totals per day (60 days), week (26 weeks), month (24 months) or year, plus this year's running total against last year. Tap any bar for details; it returns to the dashboard after 3 minutes idle.
+- **Charts** (tap 📈 Charts, the temperature tile, or the rain tile): Day (24 h temperature + hourly rain), Week and Month (daily high/low + daily rain), Year (average high/low + rain per month). **🌧 Rain** tab: rain totals per day (60 days), week (26 weeks), month (24 months) or year, plus this year's running total against last year. **💨 Wind** tab (or tap the wind tile): Day shows wind and gusts with direction over 24 hours; Week, Month and Year show the peak gust and average wind per day or month. Tap any bar for details; it returns to the dashboard after 3 minutes idle.
 
 Refresh rates stay under Weather Underground's free limit of 1,500 calls a day.
